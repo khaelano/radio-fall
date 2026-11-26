@@ -455,7 +455,13 @@ on their hardware and data, and are not reproduced here.
   WebGPU) and 0.33 ms for `tiny_tcn1`. The live detector runs it for
   `pcspec_gru-4s` (see "Native sequence detection"). Training ran cuDNN's GRU with TF32
   (PyTorch's default); saved probabilities differ from exact float32 by up to
-  0.012.
+  0.012. Subtracting a causal quiet floor (lowest 75 % of the last 60 s of
+  recorded history, per receiver and bin) from `pcspec_gru`'s log power lowered
+  mean attempt AUC to 0.867 over the same 16 runs, with two collapsed `akmal`
+  seeds, and left the calibrated thresholds as person-specific as before (about
+  0.83–0.93 on `akmal`, 0.02–0.07 on `khaelano`). The floor moved about 0.1 dB
+  within a recording. `pcspec_gru` stays without it
+  ([quiet-floor report](reports/pcspec-quiet-floor-2026-11-26.md)).
 - How should collection separate falls from setup, for example non-fall
   activity with the mattress in place or interleaved trial order?
 - How should irregular timestamps and packet loss shape model windows?

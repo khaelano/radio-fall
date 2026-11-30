@@ -6,8 +6,8 @@ use arrow_array::{
 };
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use radio_storage::{
-    ConvertOptions, FrameQuery, FrameScope, convert_session, read_frames, verify_against_source,
-    verify_dir, vfs,
+    ConvertOptions, FrameQuery, convert_session, read_frames, verify_against_source, verify_dir,
+    vfs,
 };
 use radio_transport::wire::{Batch, RawBatch};
 use std::fs;
@@ -15,10 +15,7 @@ use std::path::Path;
 use support::*;
 
 fn all_frames() -> ConvertOptions {
-    ConvertOptions {
-        scope: FrameScope::All,
-        ..ConvertOptions::default()
-    }
+    ConvertOptions::default()
 }
 
 fn run(id: u64, era: Era, start_ns: u64, batches: u32) -> Run {
@@ -315,7 +312,6 @@ fn read_frames_filters_receiver_and_capture_range() {
     let options = ConvertOptions {
         row_group_rows: 10,
         zstd_level: 3,
-        scope: FrameScope::All,
     };
     let vfs_source = vfs::open(source.path()).unwrap();
     convert_session(vfs_source.as_ref(), out.path(), &options).unwrap();
@@ -352,38 +348,6 @@ fn read_frames_filters_receiver_and_capture_range() {
         )
         .is_err()
     );
-}
-
-#[test]
-fn attempts_and_phases_are_written() {
-    let source = session("annot", &[run(0x77, Era::Python, 2_000_000, 2)]);
-    let out = TempDir::new("annot-out");
-    convert(source.path(), out.path());
-    let attempts = read_all(&out.path().join("attempts.parquet"));
-    assert_eq!(attempts.num_rows(), 1);
-    assert_eq!(
-        column::<StringArray>(&attempts, "activity_label").value(0),
-        "non_fall"
-    );
-    assert_eq!(
-        column::<Int64Array>(&attempts, "start_ns").value(0),
-        1_000_000
-    );
-    assert_eq!(
-        column::<Int64Array>(&attempts, "end_ns").value(0),
-        9_000_000
-    );
-    let phases = read_all(&out.path().join("phases.parquet"));
-    assert_eq!(phases.num_rows(), 3);
-    let names = column::<StringArray>(&phases, "phase");
-    assert_eq!(
-        (names.value(0), names.value(1), names.value(2)),
-        ("countdown", "action", "recovery")
-    );
-    let end = column::<Int64Array>(&phases, "end_ns");
-    assert_eq!(end.value(0), 1_001_000); // ends where the next phase starts
-    assert_eq!(end.value(1), 1_003_000);
-    assert_eq!(end.value(2), 9_000_000); // last phase ends with the attempt
 }
 
 #[test]
@@ -471,7 +435,7 @@ fn windowed(label: &str, spec: &Run, from: u32, to: u32) -> TempDir {
 }
 
 #[test]
-fn attempts_scope_keeps_only_frames_inside_windows() {
+fn conversion_keeps_every_journal_frame_including_those_between_attempts() {
     for era in [Era::Python, Era::Rust] {
         let spec = run(0xa1, era, 2_000_000, 6); // sequences 0..12 per receiver
         let source = windowed("scope", &spec, 2, 6);
@@ -479,49 +443,83 @@ fn attempts_scope_keeps_only_frames_inside_windows() {
         let vfs_source = vfs::open(source.path()).unwrap();
         let report =
             convert_session(vfs_source.as_ref(), out.path(), &ConvertOptions::default()).unwrap();
-        assert_eq!(report.frame_scope, "attempts");
+        assert_eq!(report.frame_scope, "all");
         assert_eq!(report.frames_in_journal, 24);
-        assert_eq!(report.frames, 8); // sequences 2..6 on two receivers
-        assert_eq!(report.runs[0].frames_excluded, 16);
-        let table = read_all(&out.path().join("frames.parquet"));
-        let sequence = column::<UInt32Array>(&table, "sequence");
-        let values: Vec<u32> = (0..sequence.len()).map(|i| sequence.value(i)).collect();
-        assert_eq!(values, vec![2, 3, 4, 5, 2, 3, 4, 5]);
+        assert_eq!(report.frames, 24);
+        assert_eq!(report.frames_excluded_total(), 0);
         assert!(verify_dir(out.path()).unwrap().ok());
-        // The window is half open: the end frame is excluded, the start included.
-        assert!(!values.contains(&6));
+        assert!(!out.path().join("attempts.parquet").exists());
     }
 }
 
 #[test]
-fn attempts_scope_drops_frames_without_capture_time() {
+fn frames_without_capture_time_are_kept_with_a_null_time() {
     let spec = run(0xa2, Era::Rust, 2_000_000, 4); // sequence 0 has no capture time
     let source = windowed("scope-null", &spec, 0, 8);
     let out = TempDir::new("scope-null-out");
     let vfs_source = vfs::open(source.path()).unwrap();
     let report =
         convert_session(vfs_source.as_ref(), out.path(), &ConvertOptions::default()).unwrap();
-    // Frames 0 lack a capture time on both receivers, so they cannot be placed.
-    assert_eq!(report.frames_in_journal, 16);
-    assert_eq!(report.frames, 14);
+    assert_eq!(report.frames, 16);
+    let table = read_all(&out.path().join("frames.parquet"));
+    let capture = column::<Int64Array>(&table, "capture_time_ns");
+    assert_eq!(capture.null_count(), 2);
+}
+
+fn write_format3_log(root: &Path) {
+    let created = serde_json::json!({
+        "seq": 1, "t_ns": 1, "utc": "2026-11-30T00:00:00+00:00", "type": "session_created",
+        "session_id": "20261130T000000000000Z", "schema_version": 3, "mode": "guided",
+        "protocol": {"source_hash": "hash3"},
+        "environment": {"receiver_ids": {mac_text(&RX1): "rx-1", mac_text(&RX2): "rx-2"}},
+    });
+    let later = serde_json::json!({"seq": 2, "t_ns": 2, "utc": "x", "type": "note", "text": "n"});
+    fs::write(
+        root.join("session.log.jsonl"),
+        format!("{created}\n{later}\n"),
+    )
+    .unwrap();
 }
 
 #[test]
-fn sessions_without_attempts_keep_all_frames() {
-    let source = TempDir::new("noattempts");
-    fs::write(
-        source.path().join("session.json"),
-        r#"{"session_id":"s","protocol_hash":"p","environment":{"receiver_ids":{}}}"#,
-    )
-    .unwrap();
-    write_run(source.path(), &run(0xa3, Era::Python, 2_000_000, 2));
-    let out = TempDir::new("noattempts-out");
-    let vfs_source = vfs::open(source.path()).unwrap();
-    let report =
-        convert_session(vfs_source.as_ref(), out.path(), &ConvertOptions::default()).unwrap();
-    assert_eq!(report.frame_scope, "all");
+fn format3_sessions_are_identified_by_the_first_log_event() {
+    let source = TempDir::new("format3");
+    write_format3_log(source.path());
+    write_run(source.path(), &run(0xa4, Era::Rust, 2_000_000, 2));
+    let opened = vfs::open(source.path()).unwrap();
+    let info = radio_storage::session_info(opened.as_ref()).unwrap();
+    assert_eq!(info.session_id, "20261130T000000000000Z");
+    assert_eq!(info.protocol_hash, "hash3");
+    assert_eq!(info.receiver_ids.len(), 2);
+    let out = TempDir::new("format3-out");
+    let report = convert_session(opened.as_ref(), out.path(), &all_frames()).unwrap();
     assert_eq!(report.frames, 8);
-    assert_eq!(report.frames_excluded_total(), 0);
+    assert!(report.unmapped_receivers.is_empty());
+    // Later events (notes, decisions) do not change the frames' source identity.
+    let before = opened.fingerprint().unwrap();
+    let log = source.path().join("session.log.jsonl");
+    let mut text = fs::read_to_string(&log).unwrap();
+    text.push_str("{\"seq\":3,\"t_ns\":3,\"utc\":\"x\",\"type\":\"note\",\"text\":\"m\"}\n");
+    fs::write(&log, text).unwrap();
+    assert_eq!(
+        vfs::open(source.path()).unwrap().fingerprint().unwrap(),
+        before
+    );
+}
+
+#[test]
+fn a_session_folder_and_its_archive_share_one_fingerprint() {
+    let source = TempDir::new("format3-seal");
+    write_format3_log(source.path());
+    write_run(source.path(), &run(0xa5, Era::Rust, 2_000_000, 3));
+    fs::create_dir_all(source.path().join("video")).unwrap();
+    fs::write(source.path().join("video/0001.mkv"), b"video").unwrap();
+    let target = TempDir::new("format3-seal-out");
+    let archive = target.path().join("s.zip");
+    radio_storage::write_archive(source.path(), &archive, &Default::default()).unwrap();
+    let folder = vfs::open(source.path()).unwrap().fingerprint().unwrap();
+    let sealed = vfs::open(&archive).unwrap().fingerprint().unwrap();
+    assert_eq!(folder, sealed);
 }
 
 #[test]
@@ -548,4 +546,13 @@ fn directory_fingerprint_ignores_review_and_video_but_not_inputs() {
         .replace("abc123", "abc124");
     fs::write(&manifest, text).unwrap();
     assert_ne!(fingerprint(source.path()), before);
+    let changed = fingerprint(source.path());
+    // A journal that grows changes the identity.
+    let journal = source
+        .path()
+        .join("transport/gateway/00000000000000b1/events.jsonl");
+    let mut events = fs::read(&journal).unwrap();
+    events.extend_from_slice(b"{}\n");
+    fs::write(&journal, events).unwrap();
+    assert_ne!(fingerprint(source.path()), changed);
 }

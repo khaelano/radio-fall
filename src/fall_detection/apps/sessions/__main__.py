@@ -1,6 +1,5 @@
-"""Run the application as a module."""
+"""Run the sessions application with ``python -m fall_detection.apps.sessions``."""
 
 from .app import main
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+raise SystemExit(main())

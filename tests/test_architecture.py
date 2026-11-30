@@ -36,11 +36,9 @@ def test_domain_modules_do_not_import_apps():
 ALLOWED_DEPENDENCIES = {
     "protocol": set(),
     "radio": set(),
-    "session": {"protocol"},
     "recording": {"protocol", "radio"},
-    "collection": {"protocol", "radio", "session"},
-    "analysis": {"protocol", "radio", "recording", "session"},
-    "apps": {"analysis", "collection", "protocol", "radio", "recording", "session"},
+    "analysis": {"protocol", "radio", "recording"},
+    "apps": {"analysis", "protocol", "radio", "recording"},
 }
 """Project packages each top-level package may import, besides itself."""
 

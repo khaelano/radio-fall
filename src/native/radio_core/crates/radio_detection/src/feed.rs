@@ -108,6 +108,10 @@ impl Sink for LiveSink<'_> {
         match health["state"].as_str() {
             Some("running") => set_health(self.shared, "radio", health),
             Some("starting_radio") => set_health(self.shared, "state", "starting_radio".into()),
+            Some("waiting_for_gateway") => {
+                set_health(self.shared, "radio_error", health["error"].clone());
+                set_health(self.shared, "state", "waiting_for_gateway".into());
+            }
             Some("restarting") => {
                 self.restarts += 1;
                 set_health(self.shared, "radio_error", health["error"].clone());
@@ -120,13 +124,16 @@ impl Sink for LiveSink<'_> {
     }
 }
 
-/// Run the gateway until stop, restarting a fresh run after each recoverable failure.
+/// Run the gateway until stop, starting a fresh run after every radio failure.
+///
+/// The rate is checked first: no restart could change it.
 pub fn live(
     config: &BackendConfig,
     shared: &Arc<Mutex<Shared>>,
     stop: &AtomicBool,
     sender: &SyncSender<Feed>,
 ) -> Result<(), String> {
+    require_sequence_rate(&RunInfo::from_config(&config.radio_config)?)?;
     let session = SessionConfig {
         serial_path: PathBuf::from(&config.serial_path),
         radio_config: config.radio_config.clone(),

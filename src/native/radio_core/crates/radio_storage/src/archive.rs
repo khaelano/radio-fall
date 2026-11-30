@@ -6,7 +6,7 @@
 //! stored Zstandard frames in members named `<path>.zst`, the convention
 //! shared with the collector's compressed streams. Every member's logical
 //! content is hashed in `manifest.json`.
-use crate::convert::{ConvertOptions, FrameScope, convert_session};
+use crate::convert::{ConvertOptions, convert_session};
 use crate::error::{Error, Result};
 use crate::vfs;
 use arrow_array::RecordBatch;
@@ -264,6 +264,27 @@ pub fn write_archive(
     destination: &Path,
     options: &ArchiveOptions,
 ) -> Result<MigrationReport> {
+    write_archive_with(source, destination, options, &BTreeMap::new())
+}
+
+/// [`write_archive`] with some members replaced, added or left out.
+///
+/// `overrides` maps a logical path relative to the session root to its new
+/// content, or to `None` to leave that member out. Converting a schema-2
+/// session to format 3 uses this to swap the manifests for `session.log.jsonl`
+/// while every journal is copied and the frame tables are proven unchanged.
+pub fn write_archive_with(
+    source: &Path,
+    destination: &Path,
+    options: &ArchiveOptions,
+    overrides: &BTreeMap<String, Option<Vec<u8>>>,
+) -> Result<MigrationReport> {
+    if overrides
+        .keys()
+        .any(|name| name.is_empty() || name.split('/').any(|part| part.is_empty() || part == ".."))
+    {
+        return Err(Error("invalid override path".into()));
+    }
     if destination.exists() {
         return Err(Error(format!(
             "refusing to overwrite {}",
@@ -304,9 +325,16 @@ pub fn write_archive(
     let mut dropped: BTreeMap<String, usize> = BTreeMap::new();
     let mut dropped_bytes = 0u64;
     let mut journals = false;
+    let prefix = crate::vfs::session_prefix(source_vfs.as_ref());
     for logical in source_vfs.files() {
         if logical == "manifest.json" {
             continue; // the old manifest is replaced by the version-3 manifest
+        }
+        if logical
+            .strip_prefix(prefix)
+            .is_some_and(|relative| overrides.contains_key(relative))
+        {
+            continue;
         }
         journals |= logical.ends_with("/envelopes.bin") || logical == "envelopes.bin";
         if options.drop_derived && derived_member(logical) {
@@ -335,6 +363,22 @@ pub fn write_archive(
             &mut writer,
         )?);
     }
+    for (relative, content) in overrides {
+        let Some(content) = content else { continue };
+        let target = format!("original/{relative}");
+        writer.start_file(
+            &target,
+            SimpleFileOptions::default()
+                .compression_method(method_by_extension(&target))
+                .large_file(true),
+        )?;
+        writer.write_all(content)?;
+        members.push(json!({
+            "name": target, "logical": target, "encoding": "plain",
+            "logical_bytes": content.len(), "sha256": format!("{:x}", Sha256::digest(content)),
+        }));
+        journals |= relative.ends_with("/envelopes.bin");
+    }
     let manifest = json!({
         "format": ARCHIVE_FORMAT,
         "version": ARCHIVE_VERSION,
@@ -357,10 +401,7 @@ pub fn write_archive(
         let scratch = destination.with_extension("migrate-check");
         let _ = std::fs::remove_dir_all(&scratch);
         let outcome = (|| -> Result<Vec<String>> {
-            let convert = ConvertOptions {
-                scope: FrameScope::Attempts,
-                ..ConvertOptions::default()
-            };
+            let convert = ConvertOptions::default();
             let from_source = scratch.join("source");
             let from_result = scratch.join("result");
             convert_session(vfs::open(source)?.as_ref(), &from_source, &convert)?;
@@ -550,7 +591,8 @@ pub fn verify_archive(path: &Path) -> Result<Vec<String>> {
 /// compared. Returns human-readable differences.
 pub fn tables_differences(left: &Path, right: &Path) -> Result<Vec<String>> {
     let mut differences = Vec::new();
-    for name in ["frames.parquet", "attempts.parquet", "phases.parquet"] {
+    {
+        let name = "frames.parquet";
         let open = |dir: &Path| {
             ParquetRecordBatchReaderBuilder::try_new(File::open(dir.join(name))?)
                 .map(|b| b.with_batch_size(65_536))

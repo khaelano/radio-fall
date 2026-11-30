@@ -39,8 +39,8 @@ that AGENTS.md does not cover.
   offline analysis and the Qt apps. See `docs/rust-radio-pipeline.md`.
 - Python package import order is enforced by `tests/test_architecture.py`
   (`ALLOWED_DEPENDENCIES`): `protocol` and `radio` import no project package,
-  `session` imports `protocol`, `collection` and `analysis` import
-  `protocol`/`radio`/`session`, and only `apps` imports everything. A new
+  `recording` imports `protocol` and `radio`, `analysis` may also import
+  `recording`, and `apps` may import all four packages. A new
   top-level package must be registered there. Details are in `src/fall_detection/README.md`.
 - `analysis/` holds `preprocessing/` (shared amplitude kernels), `sequence/`
   (our approach, driven by notebooks), `baselines/` (WiFall, FallDeFi
@@ -49,7 +49,7 @@ that AGENTS.md does not cover.
   baselines → 06 comparison). They are not in `src/`.
 - Recordings: the gateway journal under
   `data/raw/sessions/<id>/transport/gateway/<run-id>/` is the only raw radio
-  record. Attempts are assigned frames by capture time at conversion. The same
+  record. Analysis selects frames by the logged attempt window. The same
   frame appears once per receiver that heard it, so do not merge those rows.
   Review edits go to `data/annotations/`, never into raw manifests. Schemas are
   in `docs/dataset-format.md`.

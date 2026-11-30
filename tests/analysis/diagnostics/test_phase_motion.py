@@ -181,7 +181,7 @@ def test_load_phase_motion_samples_invalidates_frame_tables_and_parameters(
     assert cached.recordings[0, "cache_hit"]
     assert_frame_equal(initial.samples, cached.samples)
     for count, name in enumerate(
-        ("frames.parquet", "attempts.parquet", "phases.parquet", "conversion.json"),
+        ("frames.parquet", "conversion.json"),
         start=2,
     ):
         path = session.path / name
@@ -198,11 +198,11 @@ def test_load_phase_motion_samples_invalidates_frame_tables_and_parameters(
         pl.Series("phase_start_monotonic_ns", [0, 900_000_000, 2_000_000_000]),
     )
     load_phase_motion_samples(session, ["001/01"], ["rx-1"], changed, cache_dir=cache)
-    assert len(calls) == 6
+    assert len(calls) == 4
     load_phase_motion_samples(
         session, ["001/01"], ["rx-1"], changed, lag_seconds=0.2, cache_dir=cache
     )
-    assert len(calls) == 7
+    assert len(calls) == 5
 
 
 def test_load_phase_motion_samples_rejects_cache_inside_raw_data(motion_source):

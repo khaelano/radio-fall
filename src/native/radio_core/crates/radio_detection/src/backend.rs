@@ -1103,7 +1103,17 @@ impl Coordinator {
         health["completed_inferences"] = worker.completed_calls.into();
         health["runtime_errors"] = worker.runtime_errors.into();
         let receiving = self.last_capture_ns.is_some();
-        if receiving && health["state"] != "running" && health["state"] != "restarting_radio" {
+        // Live radio states come from the feed; data received before a restart
+        // must not mask a radio that is starting again or waiting for its gateway.
+        let radio_state = [
+            "running",
+            "starting_radio",
+            "restarting_radio",
+            "waiting_for_gateway",
+        ]
+        .iter()
+        .any(|state| health["state"] == *state);
+        if receiving && !radio_state {
             health["state"] = "running".into();
         }
         health["ready"] = receiving.into();

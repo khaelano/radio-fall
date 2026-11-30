@@ -3941,6 +3941,7 @@ detect = [
 ]
 radio = [
     { name = "av" },
+    { name = "pandas" },
     { name = "pyarrow" },
     { name = "pyqtgraph" },
     { name = "pyserial" },
@@ -3979,6 +3980,7 @@ requires-dist = [
     { name = "onnxscript", marker = "extra == 'cuda'", specifier = ">=0.5" },
     { name = "onnxscript", marker = "extra == 'train'", specifier = ">=0.5" },
     { name = "pandas", marker = "extra == 'analysis'", specifier = ">=2.0" },
+    { name = "pandas", marker = "extra == 'radio'", specifier = ">=2.0" },
     { name = "polars", marker = "extra == 'analysis'", specifier = ">=1.0" },
     { name = "pyarrow", marker = "extra == 'analysis'", specifier = ">=18" },
     { name = "pyarrow", marker = "extra == 'radio'", specifier = ">=18" },

@@ -280,9 +280,9 @@ class SequenceArtifacts:
         fingerprint still matches the raw archive, which is read from the
         archive's central directory and never hashes member data.
         """
-        from ..._radio_native import storage_resolve_source
+        from ...recording.library import resolve_source
 
-        source = Path(storage_resolve_source(str(self.root), self.session_id)[0])
+        source = resolve_source(self.root / "data/raw/sessions", self.session_id)
         directory = self.root / "data/interim/frames" / self.session_id
         conversions: list[str] = []
         session = load_amplitude_session(source, directory, progress=conversions.append)

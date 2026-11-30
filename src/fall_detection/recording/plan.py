@@ -526,3 +526,40 @@ def protocol_from_plan(
         "derived_from": dict(derived_from),
     }
     return protocol_from_mapping(source)
+
+
+def continuous_protocol(segment_seconds: float, segments: int) -> CollectionProtocol:
+    """A queue of unprompted non-fall segments for continuous recording.
+
+    Raises:
+        ProtocolError: The segment length or count is not positive.
+    """
+    if segment_seconds <= 0 or segments < 1:
+        raise ProtocolError("segments need a positive length and count")
+    return protocol_from_mapping(
+        {
+            "schema_version": 1,
+            "protocol_id": "continuous-activity-v1",
+            "title": "Continuous activity recording",
+            "defaults": {
+                "countdown_seconds": 0,
+                "action_seconds": segment_seconds,
+                "recovery_seconds": 0,
+            },
+            "blocks": [
+                {
+                    "id": "continuous",
+                    "title": "Continuous activity",
+                    "scenarios": [
+                        {
+                            "id": "activity",
+                            "activity_label": "non_fall",
+                            "title": "Non-fall segment",
+                            "instruction": "Continue normal non-fall activities.",
+                            "repetitions": segments,
+                        }
+                    ],
+                }
+            ],
+        }
+    )

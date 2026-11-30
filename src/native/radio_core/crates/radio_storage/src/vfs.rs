@@ -21,6 +21,15 @@ pub trait Vfs: Send + Sync {
     /// Size in bytes of the stored member or file behind `path`, before any
     /// Zstandard decoding.
     fn physical_size(&self, path: &str) -> Result<u64>;
+    /// Size in bytes of the decoded content of `path`.
+    fn logical_size(&self, path: &str) -> Result<u64> {
+        let mut size = 0u64;
+        self.read(path, &mut |reader| {
+            size = std::io::copy(reader, &mut std::io::sink())?;
+            Ok(())
+        })?;
+        Ok(size)
+    }
     /// True when `path` exists.
     fn exists(&self, path: &str) -> bool {
         self.files()
@@ -70,7 +79,13 @@ impl DirVfs {
         let mut actual = HashMap::new();
         for (relative, path) in found {
             let (name, compressed) = logical(&relative);
-            actual.insert(name.to_string(), (path, compressed));
+            // A plain file wins over a `.zst` sibling with the same logical name.
+            match actual.get(name) {
+                Some((_, false)) if compressed => continue,
+                _ => {
+                    actual.insert(name.to_string(), (path, compressed));
+                }
+            }
         }
         let mut files: Vec<String> = actual.keys().cloned().collect();
         files.sort();
@@ -129,27 +144,25 @@ impl Vfs for DirVfs {
         Ok(std::fs::metadata(actual)?.len())
     }
 
-    fn fingerprint(&self) -> Result<String> {
-        // Only inputs the converter reads: a mutable review overlay or a video
-        // file must not invalidate the derived tables.
-        let mut hash = Sha256::new();
-        hash.update(b"dir\n");
-        for name in &self.files {
-            let relevant = name == "session.json"
-                || name == "events.jsonl"
-                || name.ends_with("/attempt.json")
-                || name.starts_with("transport/");
-            if !relevant {
-                continue;
-            }
-            let (path, _) = &self.actual[name];
-            let size = std::fs::metadata(path)?.len();
-            hash.update(format!("{name}\t{size}\n"));
-            if size <= 1 << 20 && !name.ends_with("envelopes.bin") {
-                hash.update(std::fs::read(path)?);
-            }
+    fn logical_size(&self, path: &str) -> Result<u64> {
+        let (actual, compressed) = self
+            .actual
+            .get(path)
+            .ok_or_else(|| Error(format!("missing file {path} in {}", self.root.display())))?;
+        if *compressed {
+            let mut size = 0u64;
+            self.read(path, &mut |reader| {
+                size = std::io::copy(reader, &mut std::io::sink())?;
+                Ok(())
+            })?;
+            Ok(size)
+        } else {
+            Ok(std::fs::metadata(actual)?.len())
         }
-        Ok(format!("{:x}", hash.finalize()))
+    }
+
+    fn fingerprint(&self) -> Result<String> {
+        conversion_fingerprint(self)
     }
 }
 
@@ -158,7 +171,8 @@ pub struct ZipVfs {
     archive: Mutex<zip::ZipArchive<BufReader<File>>>,
     files: Vec<String>,
     members: HashMap<String, (usize, bool)>,
-    fingerprint: String,
+    /// Decoded sizes recorded in the archive manifest, by logical name.
+    logical_sizes: HashMap<String, u64>,
 }
 
 impl ZipVfs {
@@ -166,23 +180,34 @@ impl ZipVfs {
         let mut archive =
             zip::ZipArchive::new(BufReader::with_capacity(1 << 20, File::open(path)?))?;
         let mut members = HashMap::new();
-        let mut hash = Sha256::new();
-        hash.update(b"zip\n");
-        let mut listing = Vec::new();
+        let mut plain_sizes = HashMap::new();
         for index in 0..archive.len() {
             let member = archive.by_index_raw(index)?;
             if member.is_dir() {
                 continue;
             }
             let name = member.name()?.to_string();
-            listing.push(format!("{name}\t{}\t{:08x}", member.size(), member.crc32()));
             let (logical_name, compressed) = logical(&name);
+            if !compressed {
+                plain_sizes.insert(logical_name.to_string(), member.size());
+            }
             members.insert(logical_name.to_string(), (index, compressed));
         }
-        listing.sort();
-        for line in &listing {
-            hash.update(line);
-            hash.update(b"\n");
+        let mut logical_sizes = plain_sizes;
+        if let Some((index, false)) = members.get("manifest.json").copied() {
+            let mut bytes = Vec::new();
+            archive.by_index(index)?.read_to_end(&mut bytes)?;
+            if let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                && let Some(entries) = manifest["members"].as_array()
+            {
+                for entry in entries {
+                    if let (Some(name), Some(size)) =
+                        (entry["logical"].as_str(), entry["logical_bytes"].as_u64())
+                    {
+                        logical_sizes.insert(name.to_string(), size);
+                    }
+                }
+            }
         }
         let mut files: Vec<String> = members.keys().cloned().collect();
         files.sort();
@@ -190,7 +215,7 @@ impl ZipVfs {
             archive: Mutex::new(archive),
             files,
             members,
-            fingerprint: format!("{:x}", hash.finalize()),
+            logical_sizes,
         })
     }
 }
@@ -230,14 +255,57 @@ impl Vfs for ZipVfs {
         Ok(archive.by_index_raw(index)?.size())
     }
 
-    fn fingerprint(&self) -> Result<String> {
-        Ok(self.fingerprint.clone())
+    fn logical_size(&self, path: &str) -> Result<u64> {
+        if let Some(size) = self.logical_sizes.get(path) {
+            return Ok(*size);
+        }
+        let mut size = 0u64;
+        self.read(path, &mut |reader| {
+            size = std::io::copy(reader, &mut std::io::sink())?;
+            Ok(())
+        })?;
+        Ok(size)
     }
+
+    fn fingerprint(&self) -> Result<String> {
+        conversion_fingerprint(self)
+    }
+}
+
+/// Identity of everything the frame conversion reads.
+///
+/// It covers the logical name and decoded size of every transport file (the
+/// journals only grow, so size identifies their content) and the session's
+/// immutable identity: the first line of `session.log.jsonl`, or `session.json`
+/// of a schema-2 session. Paths are taken relative to the session root, so a
+/// session folder and the archive sealed from it share one fingerprint and
+/// therefore one set of derived tables. Video, reviews and later log events do
+/// not affect the frames and are left out.
+pub fn conversion_fingerprint(vfs: &dyn Vfs) -> Result<String> {
+    let prefix = session_prefix(vfs);
+    let mut hash = Sha256::new();
+    hash.update(b"session-fingerprint-v2\n");
+    let transport = format!("{prefix}transport/");
+    for name in vfs.files() {
+        if let Some(rest) = name.strip_prefix(&transport) {
+            hash.update(format!("transport/{rest}\t{}\n", vfs.logical_size(name)?));
+        }
+    }
+    let log = format!("{prefix}{}", crate::source::SESSION_LOG);
+    let manifest = format!("{prefix}session.json");
+    if vfs.exists(&log) {
+        hash.update(b"log\n");
+        hash.update(crate::source::first_line(vfs, &log)?);
+    } else if vfs.exists(&manifest) {
+        hash.update(b"manifest\n");
+        hash.update(vfs.read_all(&manifest)?);
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 /// Logical session root inside a source: archives wrap the session in `original/`.
 pub fn session_prefix(vfs: &dyn Vfs) -> &'static str {
-    if vfs.exists("original/session.json") {
+    if vfs.exists("original/session.json") || vfs.exists("original/session.log.jsonl") {
         "original/"
     } else {
         ""

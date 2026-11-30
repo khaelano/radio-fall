@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-/// Identity and receiver mapping read from `session.json`.
+/// Identity and receiver mapping of a session.
 #[derive(Debug, Clone)]
 pub struct SessionInfo {
     /// Logical prefix of the session root (`original/` inside archives).
@@ -18,14 +18,42 @@ pub struct SessionInfo {
     pub receiver_ids: BTreeMap<String, String>,
 }
 
-/// Read `session.json` from a source.
+/// Name of the session log of format 3.
+pub const SESSION_LOG: &str = "session.log.jsonl";
+
+/// Read a source's identity and receiver mapping.
+///
+/// Format-3 sessions are read from the first event of `session.log.jsonl`
+/// (`session_created`), which never changes after it is written; schema-2
+/// sessions from `session.json`. Attempts, phases and reviews are not read
+/// here: they belong to the Python session reader.
 pub fn session_info(vfs: &dyn Vfs) -> Result<SessionInfo> {
     let prefix = session_prefix(vfs);
-    let bytes = vfs.read_all(&format!("{prefix}session.json"))?;
-    let value: Value = serde_json::from_slice(&bytes)?;
-    let text = |key: &str| value[key].as_str().unwrap_or_default().to_string();
+    let log = format!("{prefix}{SESSION_LOG}");
+    let (value, environment, protocol_hash) = if vfs.exists(&log) {
+        let first = first_line(vfs, &log)?;
+        let value: Value = serde_json::from_slice(&first)?;
+        if value["type"] != "session_created" {
+            return Err(Error(format!("{log} does not start with session_created")));
+        }
+        let hash = value["protocol"]["source_hash"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let environment = value["environment"].clone();
+        (value, environment, hash)
+    } else {
+        let bytes = vfs.read_all(&format!("{prefix}session.json"))?;
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let hash = value["protocol_hash"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let environment = value["environment"].clone();
+        (value, environment, hash)
+    };
     let mut receiver_ids = BTreeMap::new();
-    if let Some(map) = value["environment"]["receiver_ids"].as_object() {
+    if let Some(map) = environment["receiver_ids"].as_object() {
         for (mac, id) in map {
             if let Some(id) = id.as_str() {
                 receiver_ids.insert(mac.to_lowercase(), id.to_string());
@@ -34,10 +62,24 @@ pub fn session_info(vfs: &dyn Vfs) -> Result<SessionInfo> {
     }
     Ok(SessionInfo {
         prefix,
-        session_id: text("session_id"),
-        protocol_hash: text("protocol_hash"),
+        session_id: value["session_id"].as_str().unwrap_or_default().to_string(),
+        protocol_hash,
         receiver_ids,
     })
+}
+
+/// The first line of a file, without its newline.
+pub fn first_line(vfs: &dyn Vfs, path: &str) -> Result<Vec<u8>> {
+    let mut line = Vec::new();
+    vfs.read(path, &mut |reader| {
+        BufReader::new(reader).read_until(b'\n', &mut line)?;
+        Ok(())
+    })?;
+    if line.last() != Some(&b'\n') {
+        return Err(Error(format!("{path} has no complete first line")));
+    }
+    line.pop();
+    Ok(line)
 }
 
 /// Logical files of a session, relative to the session root.

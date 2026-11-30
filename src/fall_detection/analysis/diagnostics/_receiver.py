@@ -163,11 +163,10 @@ def _recording_frames(
 
     Returns ``None`` when the frame tables hold no window for the attempt.
     """
-    index = session.attempt_indices.get(attempt_key)
-    if index is None:
+    if attempt_key not in session.windows:
         return None
     return pl.DataFrame(
-        session.frames.attempt_frames(index, receiver_id, list(_COLUMNS))
+        session.attempt_frames(attempt_key, receiver_id, list(_COLUMNS))
     )
 
 

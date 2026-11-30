@@ -1,22 +1,19 @@
 //! Command-line access to session conversion and verification.
 use radio_storage::{
-    ConvertOptions, FrameScope, MigrateOptions, convert_session_locked, migrate_archive,
-    verify_against_source, verify_archive, verify_dir, vfs,
+    ConvertOptions, MigrateOptions, convert_session_locked, migrate_archive, verify_against_source,
+    verify_archive, verify_dir, vfs,
 };
 use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
-        Some("convert") if args.len() == 3 => convert(&args[1], &args[2], FrameScope::Attempts),
-        Some("convert") if args.len() == 4 && args[3] == "--all-frames" => {
-            convert(&args[1], &args[2], FrameScope::All)
-        }
+        Some("convert") if args.len() == 3 => convert(&args[1], &args[2]),
         Some("migrate") if args.len() >= 3 => migrate(&args[1], &args[2], args.get(3).map(String::as_str)),
         Some("verify-archive") if args.len() == 2 => verify_archive_command(&args[1]),
         Some("verify") if args.len() == 2 => verify(&args[1], None),
         Some("verify") if args.len() == 3 => verify(&args[1], Some(&args[2])),
-        _ => Err("usage: radio_storage convert <session dir|zip> <out dir> [--all-frames]\n       radio_storage migrate <source zip> <new v3 zip> [zstd level]\n       radio_storage verify-archive <v3 zip>\n       radio_storage verify <out dir> [<session dir|zip>]".into()),
+        _ => Err("usage: radio_storage convert <session dir|zip> <out dir>\n       radio_storage migrate <source zip> <new v3 zip> [zstd level]\n       radio_storage verify-archive <v3 zip>\n       radio_storage verify <out dir> [<session dir|zip>]".into()),
     };
     if let Err(error) = result {
         eprintln!("error: {error}");
@@ -24,12 +21,9 @@ fn main() {
     }
 }
 
-fn convert(source: &str, output: &str, scope: FrameScope) -> radio_storage::Result<()> {
+fn convert(source: &str, output: &str) -> radio_storage::Result<()> {
     let source = vfs::open(&PathBuf::from(source))?;
-    let options = ConvertOptions {
-        scope,
-        ..ConvertOptions::default()
-    };
+    let options = ConvertOptions::default();
     let output = PathBuf::from(output);
     let report = convert_session_locked(source.as_ref(), &output, &options, &mut |_| {
         eprintln!("waiting for another conversion of {}", output.display());

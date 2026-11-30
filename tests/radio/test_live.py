@@ -153,6 +153,33 @@ def test_health_drives_status_interruptions_and_readiness(tmp_path):
         acquisition.health_value = {**running_health(), "runs": 2}
         wait_until(lambda: messages[-1][1])
         assert messages[-1][0] == "Radio recovered; sensing resumed with fresh timing"
+        unplugged = "gateway USB is not connected (/dev/gateway)"
+        acquisition.health_value = {
+            **running_health(),
+            "session": {"state": "waiting_for_gateway", "error": unplugged},
+            "failure": unplugged,
+        }
+        wait_until(lambda: radio.failure == unplugged)
+        assert messages[-1] == (
+            "Gateway USB not connected; sensing starts when it is plugged in",
+            False,
+        )
+        assert interruptions == ["gateway status timed out"]
+        acquisition.health_value = {
+            **running_health(),
+            "session": {
+                "state": "restarting",
+                "error": "gateway preflight identity mismatch",
+                "persistent": True,
+                "retry_in_ms": 30_000,
+            },
+            "failure": "gateway preflight identity mismatch",
+        }
+        wait_until(lambda: len(interruptions) == 2)
+        assert messages[-1] == (
+            "Radio interrupted; retrying in 30 s: gateway preflight identity mismatch",
+            False,
+        )
         acquisition.health_value = running_health(status_age_ns=3_000_000_000)
         wait_until(lambda: not radio.all_live)
         acquisition.health_value = {
@@ -160,6 +187,22 @@ def test_health_drives_status_interruptions_and_readiness(tmp_path):
             "queue": {"pending": 10_000},
         }
         wait_until(lambda: not radio.preview_ready)
+    finally:
+        radio.stop()
+
+
+def test_delivery_error_is_reported_and_delivery_continues(tmp_path):
+    messages = []
+    radio = make_radio(tmp_path, on_status=lambda *v: messages.append(v))
+    radio.start()
+    acquisition = FakeAcquisition.instances[-1]
+    try:
+        acquisition.health_value = {"unserializable": object()}
+        wait_until(lambda: messages[-1][0].startswith("record delivery error:"))
+        acquisition.health_value = running_health()
+        acquisition.push(item(1, 0))
+        wait_until(lambda: radio.buffers["rx-1"].received_records == 1)
+        wait_until(lambda: radio.preflight_ready)
     finally:
         radio.stop()
 

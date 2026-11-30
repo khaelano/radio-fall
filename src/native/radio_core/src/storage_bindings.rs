@@ -13,13 +13,13 @@ use radio_storage::arrow_array::ffi_stream::FFI_ArrowArrayStream;
 use radio_storage::arrow_array::{RecordBatch, RecordBatchIterator};
 use radio_storage::arrow_schema::SchemaRef;
 use radio_storage::{
-    ArchiveOptions, ConvertOptions, EnsureStage, FrameQuery, FrameScope, MigrateOptions,
-    OpenedSession, Table, annotation_path, annotations_dir_for, archive_manifest,
-    convert_session_locked, ensure_frames, extract_archive, extract_session_file, frame_counts,
-    migrate_archive, open_session, open_source, read_session_file, resolve_source, session_files,
-    verify_against_source, verify_archive, verify_dir, vfs, write_archive,
+    ArchiveOptions, ConvertOptions, EnsureStage, FrameQuery, MigrateOptions, Table,
+    archive_manifest, convert_session_locked, ensure_frames, extract_archive, extract_session_file,
+    frame_counts, migrate_archive, read_session_file, session_files, session_info,
+    verify_against_source, verify_archive, verify_dir, vfs, write_archive_with,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pyo3::create_exception!(
@@ -51,12 +51,8 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(storage_extract_archive, module)?)?;
     module.add_function(wrap_pyfunction!(storage_verify_archive, module)?)?;
     module.add_function(wrap_pyfunction!(storage_archive_manifest, module)?)?;
-    module.add_function(wrap_pyfunction!(storage_open_session, module)?)?;
-    module.add_function(wrap_pyfunction!(storage_open_source, module)?)?;
-    module.add_function(wrap_pyfunction!(storage_resolve_source, module)?)?;
-    module.add_function(wrap_pyfunction!(storage_annotation_path, module)?)?;
-    module.add_function(wrap_pyfunction!(storage_annotations_for, module)?)?;
     module.add_function(wrap_pyfunction!(storage_read_frames, module)?)?;
+    module.add_function(wrap_pyfunction!(storage_session_info, module)?)?;
     module.add_function(wrap_pyfunction!(storage_frame_counts, module)?)?;
     Ok(())
 }
@@ -95,46 +91,6 @@ fn to_py<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, PyAny>> {
             }
             dict.into_any()
         }
-    })
-}
-
-fn opened_json(opened: &OpenedSession) -> Value {
-    let review = opened.review.as_ref().map(|opened| {
-        serde_json::json!({
-            "origin": opened.origin.as_str(),
-            "path": opened.path.as_ref().map(|path| path.display().to_string()),
-            "revision": opened.review.revision,
-            "updated_at_utc": opened.review.updated_at_utc,
-            "content_sha256": opened.review.content_sha256,
-            "metadata": opened.review.metadata,
-        })
-    });
-    let attempts: Vec<Value> = opened
-        .attempts
-        .iter()
-        .map(|attempt| {
-            serde_json::json!({
-                "attempt_key": attempt.attempt_key,
-                "trial_ordinal": attempt.trial_ordinal,
-                "attempt": attempt.attempt,
-                "activity_label": attempt.activity_label,
-                "original_activity_label": attempt.original_activity_label,
-                "status": attempt.status,
-                "inclusion": attempt.inclusion,
-                "quality": attempt.quality,
-                "notes": attempt.notes,
-                "review_revision": attempt.review_revision,
-            })
-        })
-        .collect();
-    serde_json::json!({
-        "session_id": opened.session_id,
-        "protocol_hash": opened.protocol_hash,
-        "source": opened.source.display().to_string(),
-        "archive_version": opened.archive_version,
-        "source_fingerprint": opened.source_fingerprint,
-        "review": review,
-        "attempts": attempts,
     })
 }
 
@@ -204,8 +160,9 @@ fn query(
 
 /// One converted session: its manifest and the derived tables.
 ///
-/// The directory holds `frames.parquet`, `attempts.parquet`, `phases.parquet`
-/// and `conversion.json`; see `docs/storage-layout-spec.md`.
+/// The directory holds `frames.parquet` (every journal frame) and
+/// `conversion.json`; see `docs/storage-layout-spec.md`. Attempts and phases
+/// come from the session log, read by `fall_detection.recording`.
 #[pyclass(module = "fall_detection._radio_native", frozen)]
 pub struct FrameStore {
     inner: radio_storage::FrameStore,
@@ -296,20 +253,6 @@ impl FrameStore {
         to_py(py, &self.inner.manifest)
     }
 
-    /// One row per recorded attempt.
-    fn attempts(&self, py: Python<'_>) -> PyResult<ArrowTable> {
-        py.detach(|| self.inner.attempts())
-            .map(ArrowTable::new)
-            .map_err(failure)
-    }
-
-    /// Phase intervals.
-    fn phases(&self, py: Python<'_>) -> PyResult<ArrowTable> {
-        py.detach(|| self.inner.phases())
-            .map(ArrowTable::new)
-            .map_err(failure)
-    }
-
     /// Frames matching the filters, in journal order.
     ///
     /// Row groups ruled out by their statistics are skipped. Frames without a
@@ -328,63 +271,53 @@ impl FrameStore {
             .map(ArrowTable::new)
             .map_err(failure)
     }
-
-    /// Frames captured inside one attempt window, `start_ns <= t < end_ns`.
-    ///
-    /// `attempt_index` is a row of `attempts()`. An attempt without an end time
-    /// extends to the end of the session.
-    #[pyo3(signature = (attempt_index, receiver_id=None, columns=None))]
-    fn attempt_frames(
-        &self,
-        py: Python<'_>,
-        attempt_index: usize,
-        receiver_id: Option<String>,
-        columns: Option<Vec<String>>,
-    ) -> PyResult<ArrowTable> {
-        py.detach(|| {
-            self.inner
-                .attempt_frames(attempt_index, receiver_id, columns)
-        })
-        .map(ArrowTable::new)
-        .map_err(failure)
-    }
 }
 
-/// Convert a session directory or archive into frames, attempts and phases tables.
+/// Convert a session directory or archive into `frames.parquet`.
 ///
-/// `scope` is `"attempts"` (frames inside attempt windows) or `"all"`. Returns
-/// the conversion report, as stored in `conversion.json`.
+/// Returns the conversion report, as stored in `conversion.json`.
 #[pyfunction]
-#[pyo3(signature = (source, out_dir, scope="attempts"))]
 fn storage_convert<'py>(
     py: Python<'py>,
     source: PathBuf,
     out_dir: PathBuf,
-    scope: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let scope = match scope {
-        "attempts" => FrameScope::Attempts,
-        "all" => FrameScope::All,
-        other => {
-            return Err(StorageError::new_err(format!(
-                "scope must be 'attempts' or 'all', not {other:?}"
-            )));
-        }
-    };
     let report = py
         .detach(|| {
             let source = vfs::open(&source)?;
-            let options = ConvertOptions {
-                scope,
-                ..ConvertOptions::default()
-            };
             // Same lock as FrameStore.ensure, so the two cannot interleave.
             Ok::<_, radio_storage::Error>(
-                convert_session_locked(source.as_ref(), &out_dir, &options, &mut |_| {})?.to_json(),
+                convert_session_locked(
+                    source.as_ref(),
+                    &out_dir,
+                    &ConvertOptions::default(),
+                    &mut |_| {},
+                )?
+                .to_json(),
             )
         })
         .map_err(failure)?;
     to_py(py, &report)
+}
+
+/// Session id, protocol hash and receiver map (MAC to id) of a source, as the
+/// frame conversion reads them.
+#[pyfunction]
+fn storage_session_info<'py>(py: Python<'py>, source: PathBuf) -> PyResult<Bound<'py, PyAny>> {
+    let info = py
+        .detach(|| {
+            let opened = vfs::open(&source)?;
+            session_info(opened.as_ref())
+        })
+        .map_err(failure)?;
+    to_py(
+        py,
+        &serde_json::json!({
+            "session_id": info.session_id,
+            "protocol_hash": info.protocol_hash,
+            "receiver_ids": info.receiver_ids,
+        }),
+    )
 }
 
 /// Verify a converted directory, optionally by re-converting `source`.
@@ -525,32 +458,33 @@ fn storage_migrate<'py>(
     to_py(py, &report)
 }
 
-/// Archive a session directory (or archive) as a version-3 archive.
+/// Write a verified archive of a session directory or archive.
 ///
-/// Journals and receiver sidecars are stored as Zstandard frames and every
-/// member is hashed in `manifest.json`. The destination is published only after
-/// the tables converted from it equal those converted from the source; sessions
-/// without journals skip that check. `drop_derived` leaves out the receiver
-/// sidecars the journal determines; keep it off until the journal conversion of
-/// that kind of session is validated.
+/// The archive is published only after the frame tables converted from it
+/// equal those converted from the source. `overrides` maps paths relative to
+/// the session root to new contents (`bytes`) or to `None` to leave a member
+/// out. Returns the archive report.
 #[pyfunction]
-#[pyo3(signature = (source, destination, zstd_level=9, drop_derived=false))]
+#[pyo3(signature = (source, destination, zstd_level=9, drop_derived=false, overrides=None))]
 fn storage_archive_session<'py>(
     py: Python<'py>,
     source: PathBuf,
     destination: PathBuf,
     zstd_level: i32,
     drop_derived: bool,
+    overrides: Option<BTreeMap<String, Option<Vec<u8>>>>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    let overrides = overrides.unwrap_or_default();
     let report = py
         .detach(|| {
-            write_archive(
+            write_archive_with(
                 &source,
                 &destination,
                 &ArchiveOptions {
                     zstd_level,
                     drop_derived,
                 },
+                &overrides,
             )
             .map(|report| report.to_json())
         })
@@ -583,75 +517,6 @@ fn storage_verify_archive(py: Python<'_>, path: PathBuf) -> PyResult<Vec<String>
 fn storage_archive_manifest<'py>(py: Python<'py>, path: PathBuf) -> PyResult<Bound<'py, PyAny>> {
     let manifest = py.detach(|| archive_manifest(&path)).map_err(failure)?;
     to_py(py, &manifest)
-}
-
-/// Open the session `session_id` under the repository `root` with its review.
-///
-/// Returns `session_id`, `protocol_hash`, `source`, `archive_version`,
-/// `source_fingerprint`, `review` (origin, path, revision, content hash,
-/// metadata; `None` without one) and the effective `attempts`.
-#[pyfunction]
-fn storage_open_session<'py>(
-    py: Python<'py>,
-    root: PathBuf,
-    session_id: String,
-) -> PyResult<Bound<'py, PyAny>> {
-    let opened = py
-        .detach(|| open_session(&root, &session_id))
-        .map_err(failure)?;
-    to_py(py, &opened_json(&opened))
-}
-
-/// Open a session directory or archive, applying its review.
-///
-/// A review in `annotations_dir/<session id>/session_review.json` is preferred;
-/// one inside the source is used only when that file does not exist. Without
-/// `annotations_dir`, a source in `<root>/data/raw/sessions` uses
-/// `<root>/data/annotations`.
-#[pyfunction]
-#[pyo3(signature = (source, annotations_dir=None))]
-fn storage_open_source<'py>(
-    py: Python<'py>,
-    source: PathBuf,
-    annotations_dir: Option<PathBuf>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let opened = py
-        .detach(|| {
-            let annotations = annotations_dir.or_else(|| annotations_dir_for(&source));
-            open_source(&source, annotations.as_deref())
-        })
-        .map_err(failure)?;
-    to_py(py, &opened_json(&opened))
-}
-
-/// Locate and check the source of a session under the repository `root`.
-///
-/// Returns `(path, archive_version)`; the version is `None` for a directory.
-#[pyfunction]
-fn storage_resolve_source(
-    py: Python<'_>,
-    root: PathBuf,
-    session_id: String,
-) -> PyResult<(String, Option<u64>)> {
-    let (path, version) = py
-        .detach(|| resolve_source(&root, &session_id))
-        .map_err(failure)?;
-    Ok((path.display().to_string(), version))
-}
-
-/// Path of a session's review file under the repository `root`.
-#[pyfunction]
-fn storage_annotation_path(root: PathBuf, session_id: String) -> PyResult<String> {
-    Ok(annotation_path(&root, &session_id)
-        .map_err(failure)?
-        .display()
-        .to_string())
-}
-
-/// The annotations directory implied by a source in `data/raw/sessions`, else `None`.
-#[pyfunction]
-fn storage_annotations_for(source: PathBuf) -> Option<String> {
-    annotations_dir_for(&source).map(|path| path.display().to_string())
 }
 
 /// Row count and row-group count of a frames table.

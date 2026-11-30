@@ -199,6 +199,53 @@ def build_session(root: Path, batches: int = 6, era: str = "python") -> Path:
     (run_dir / "envelopes.bin").write_bytes(bytes(journal))
     (run_dir / "events.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
     (run_dir / "manifest.json").write_text("{}")
+    (root / "protocol.json").write_text(
+        json.dumps(_protocol("activity", "non_fall", 1))
+    )
+    return to_format3(root)
+
+
+def _protocol(scenario: str, label: str, trials: int, defaults=(1, 2, 1)) -> dict:
+    countdown, action, recovery = defaults
+    return {
+        "schema_version": 1,
+        "protocol_id": "test",
+        "title": "Test",
+        "defaults": {
+            "countdown_seconds": countdown,
+            "action_seconds": action,
+            "recovery_seconds": recovery,
+        },
+        "blocks": [
+            {
+                "id": "block",
+                "title": "Block",
+                "scenarios": [
+                    {
+                        "id": scenario,
+                        "activity_label": label,
+                        "title": scenario.capitalize(),
+                        "instruction": "Do it",
+                        "repetitions": trials,
+                    }
+                ],
+            }
+        ],
+    }
+
+
+def to_format3(root: Path) -> Path:
+    """Replace the schema-2 manifests of a fixture with a format-3 session log.
+
+    The fixtures are written in the old layout because it is compact to state;
+    the legacy converter turns them into what the collector writes today.
+    """
+    from fall_detection.recording.legacy import convert_legacy
+
+    converted = convert_legacy(root)
+    (root / "session.log.jsonl").write_bytes(converted.log)
+    for name in converted.drop:
+        (root / name).unlink(missing_ok=True)
     return root
 
 
@@ -263,7 +310,9 @@ def write_session(
     defaults: tuple[float, float, float] = (1, 2, 1),
     extra_session: dict | None = None,
 ) -> Path:
-    """Write a closed schema-2 session with one scenario and journaled frames.
+    """Write a closed session with one scenario and journaled frames.
+
+    The fixture is stated in the schema-2 layout and converted to format 3.
 
     Args:
         root: Session directory to create.
@@ -296,35 +345,9 @@ def write_session(
         **(extra_session or {}),
     }
     (root / "session.json").write_text(json.dumps(session))
-    countdown, action, recovery = defaults
+    trials = max([1, *(int(a["trial_ordinal"]) for a in attempts)])
     (root / "protocol.json").write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "protocol_id": "test",
-                "title": "Test",
-                "defaults": {
-                    "countdown_seconds": countdown,
-                    "action_seconds": action,
-                    "recovery_seconds": recovery,
-                },
-                "blocks": [
-                    {
-                        "id": "block",
-                        "title": "Block",
-                        "scenarios": [
-                            {
-                                "id": "sit",
-                                "activity_label": "sit",
-                                "title": "Sit",
-                                "instruction": "Sit down",
-                                "repetitions": 1,
-                            }
-                        ],
-                    }
-                ],
-            }
-        )
+        json.dumps(_protocol("sit", "sit", trials, defaults))
     )
     for attempt in attempts:
         manifest = dict(attempt)
@@ -340,4 +363,13 @@ def write_session(
     )
     if frames is not None:
         write_frames(root, frames, receivers=receivers)
-    return root
+    return to_format3(root)
+
+
+def edit_environment(root: Path, updates: dict) -> None:
+    """Change the environment recorded in a fixture's ``session_created`` event."""
+    log = root / "session.log.jsonl"
+    first, rest = log.read_bytes().split(b"\n", 1)
+    created = json.loads(first)
+    created["environment"].update(updates)
+    log.write_bytes(json.dumps(created).encode() + b"\n" + rest)

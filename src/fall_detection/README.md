@@ -8,33 +8,28 @@
   the detector configuration and runs it headless without Qt;
   `detection_view.py` shows scores and previews; `calibration.py` sets the
   thresholds without Qt or inference.
-- `sessions/` (`csi-sessions`): session browser and collection console.
-  `window.py` adds recording to the inspector window. `collector/` holds the
-  setup form, the run lifecycle (`run.py`), the presenter and the operator and
-  performer views; `inspector/` holds the Qt-free frame loading, review, export
-  and video modules beside its `ui/` window, panels and workers.
+- `sessions/` (`csi-sessions`): the library, new-session form, `console/`
+  with queue editing and performer cues, and `review/` with linked CSI and video.
+  `shell.py` manages window navigation and background lifecycle work.
 - `common/`: dashboard widgets, display preparation (`rendering.py`), pacing,
   shared `--fps` option and Qt bootstrap used by both applications.
 
 The other packages contain reusable functionality, listed from the bottom of
 the dependency order up:
 
-- `protocol/`: planned trials and scenarios (`model.py`, `loader.py`) and
-  revisions of the remaining queue during recording (`revision.py`). Imports
-  no other project package.
-- `radio/`: radio settings, profiles, live delivery, record types, display
-  buffers, provisioning, the `csi-radio` command (`cli.py`) and the
-  Rust-backed `phase.py`. Imports no other project package.
-- `session/`: the neutral session model (manifests, directory/archive reader,
-  schema version). Imports `protocol`.
-- `collection/`: collection workflow (controller, capture, resume, video).
-  Imports `protocol`, `radio` and `session`.
+- `protocol/`: scenario and trial definitions and their loader. Imports no
+  other project package.
+- `radio/`: settings, profiles, live delivery, records, buffers, provisioning,
+  the `csi-radio` command and Rust-backed phase processing. Imports no other
+  project package.
+- `recording/`: event log, replay, collection engine, plan editing, radio and
+  camera adapters, archive lifecycle and review. Imports `protocol` and `radio`.
 - `analysis/`: shared data access (`session_frames.py`) and four groups:
   `preprocessing/` (shared amplitude kernels and loading), `sequence/` (our
   sequence approach: alignment, difference transforms, export and training
   inputs, driven by the notebooks), `baselines/` (adaptations of prior
   research: WiFall, FallDeFi) and `diagnostics/`. Imports `protocol`, `radio`
-  and `session`.
+  and `recording`.
 
 `tests/test_architecture.py` enforces this order (`ALLOWED_DEPENDENCIES`);
 adding a top-level package requires adding it there. Experimental

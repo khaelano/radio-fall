@@ -386,17 +386,76 @@ def test_lost_gateway_status_restarts_a_fresh_run(tmp_path, pty_gateway):
     assert "gateway status timed out" in resumed["reason"]
 
 
-def test_identity_mismatch_stops_without_retrying(tmp_path, pty_gateway):
+def test_identity_mismatch_keeps_retrying_at_the_maximum_delay(tmp_path, pty_gateway):
     gateway, path = pty_gateway(gateway_mac="02:00:00:00:00:99")
     native = acquisition(path, tmp_path)
     native.start()
     try:
-        health = wait_for(lambda: (h := json.loads(native.health()))["finished"] and h)
+        health = wait_for(
+            lambda: (
+                (h := json.loads(native.health()))["restarts"] >= 2
+                and h["session"].get("state") == "restarting"
+                and h
+            )
+        )
     finally:
         native.stop(5.0)
-    assert health["fatal"] and "mismatch" in health["failure"]
-    assert health["runs"] == 0 and health["restarts"] == 0
-    assert not gateway.streaming
+    assert not health["fatal"] and not health["finished"]
+    assert "mismatch" in health["failure"]
+    assert health["session"]["persistent"]
+    assert health["session"]["retry_in_ms"] == 200
+    assert health["runs"] == 0 and not gateway.streaming
+    # Runs that never configure the radio leave no journal.
+    assert not (tmp_path / "transport").exists()
+
+
+def test_unplugged_gateway_waits_without_runs_and_resumes_on_return(
+    tmp_path, pty_gateway
+):
+    gateway, device = pty_gateway()
+    port, journals = tmp_path / "gateway", tmp_path / "journals"
+    native = acquisition(str(port), journals)
+    native.start()
+    try:
+        health = wait_for(
+            lambda: (
+                (h := json.loads(native.health()))["session"].get("state")
+                == "waiting_for_gateway"
+                and h
+            )
+        )
+        assert health["failure"] == f"gateway USB is not connected ({port})"
+        time.sleep(0.5)
+        assert json.loads(native.health())["restarts"] == 0
+        assert not journals.exists()
+        port.symlink_to(device)
+        wait_for(lambda: native.poll(4096))
+        first = gateway.run
+        # Unplugged mid-run: the run ends, then the session waits instead of retrying.
+        port.unlink()
+        gateway.silent = True
+        wait_for(
+            lambda: (
+                json.loads(native.health())["session"].get("state")
+                == "waiting_for_gateway"
+            )
+        )
+        gateway.silent = False
+        port.symlink_to(device)
+        health = wait_for(
+            lambda: (
+                (h := json.loads(native.health()))["runs"] >= 2
+                and h["session"].get("state") == "running"
+                and h
+            )
+        )
+        assert health["failure"] is None and gateway.run != first
+        wait_for(lambda: any(item[2] != first for item in native.poll(4096)))
+    finally:
+        native.stop(5.0)
+    runs = list((journals / "transport/gateway").iterdir())
+    assert len(runs) >= 2
+    assert all((run / "envelopes.bin").stat().st_size for run in runs)
 
 
 def test_live_radio_delivers_native_records_to_the_host(tmp_path, pty_gateway):

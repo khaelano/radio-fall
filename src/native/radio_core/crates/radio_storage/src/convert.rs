@@ -26,27 +26,6 @@ use std::sync::Arc;
 /// Version of the converting code, recorded in every derived file.
 pub const CONVERTER_VERSION: &str = concat!("radio-storage-", env!("CARGO_PKG_VERSION"));
 
-/// Which journal frames the table contains.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrameScope {
-    /// Only frames captured inside an attempt window, matching what the
-    /// collector wrote to per-attempt files. Sessions without attempts keep
-    /// every frame.
-    Attempts,
-    /// Every journal frame, including time between attempts.
-    All,
-}
-
-impl FrameScope {
-    /// Name recorded in `conversion.json`.
-    pub fn label(self) -> &'static str {
-        match self {
-            FrameScope::Attempts => "attempts",
-            FrameScope::All => "all",
-        }
-    }
-}
-
 /// Tunable write parameters.
 #[derive(Debug, Clone, Copy)]
 pub struct ConvertOptions {
@@ -54,8 +33,6 @@ pub struct ConvertOptions {
     pub row_group_rows: usize,
     /// Zstandard level for every column.
     pub zstd_level: i32,
-    /// Which frames to keep.
-    pub scope: FrameScope,
 }
 
 impl Default for ConvertOptions {
@@ -63,34 +40,7 @@ impl Default for ConvertOptions {
         Self {
             row_group_rows: 10_000,
             zstd_level: 3,
-            scope: FrameScope::Attempts,
         }
-    }
-}
-
-/// Merged half-open capture-time windows `[start, end)`.
-struct Windows(Vec<(i64, i64)>);
-
-impl Windows {
-    fn from_attempts(attempts: &[crate::annotate::Attempt]) -> Self {
-        let mut spans: Vec<(i64, i64)> = attempts
-            .iter()
-            .map(|a| (a.start_ns, a.end_ns.unwrap_or(i64::MAX)))
-            .collect();
-        spans.sort_unstable();
-        let mut merged: Vec<(i64, i64)> = Vec::new();
-        for (start, end) in spans {
-            match merged.last_mut() {
-                Some(last) if start <= last.1 => last.1 = last.1.max(end),
-                _ => merged.push((start, end)),
-            }
-        }
-        Self(merged)
-    }
-
-    fn contains(&self, ns: i64) -> bool {
-        let at = self.0.partition_point(|(start, _)| *start <= ns);
-        at > 0 && ns < self.0[at - 1].1
     }
 }
 
@@ -337,13 +287,9 @@ pub fn convert_frames(
     options: &ConvertOptions,
 ) -> Result<ConversionReport> {
     let info = session_info(vfs)?;
-    let attempts = crate::annotate::read_attempts(vfs, &info)?;
-    let windows = (options.scope == FrameScope::Attempts && !attempts.is_empty())
-        .then(|| Windows::from_attempts(&attempts));
-    let windows = windows.as_ref();
-    match convert_with(vfs, out_dir, options, &info, windows, true) {
+    match convert_with(vfs, out_dir, options, &info, true) {
         Err(error) if error.0 == VARIABLE_PAYLOAD => {
-            convert_with(vfs, out_dir, options, &info, windows, false)
+            convert_with(vfs, out_dir, options, &info, false)
         }
         other => other,
     }
@@ -356,7 +302,6 @@ fn convert_with(
     out_dir: &Path,
     options: &ConvertOptions,
     info: &SessionInfo,
-    windows: Option<&Windows>,
     prefer_fixed: bool,
 ) -> Result<ConversionReport> {
     let fingerprint = vfs.fingerprint()?;
@@ -390,7 +335,6 @@ fn convert_with(
             *arrival,
             &mut width,
             prefer_fixed,
-            windows,
             &mut unmapped,
         )?;
         let (mut report, chunks, era) = processed;
@@ -434,7 +378,7 @@ fn convert_with(
         source_fingerprint: fingerprint,
         source_kind,
         payload_width: writer.width,
-        frame_scope: if windows.is_some() { "attempts" } else { "all" }.to_string(),
+        frame_scope: "all".to_string(),
         frames,
         frames_in_journal: frames + reports.iter().map(|r| r.frames_excluded).sum::<u64>(),
         receivers,
@@ -500,7 +444,6 @@ fn process_run(
     first_arrival_ns: u64,
     width: &mut Option<i32>,
     prefer_fixed: bool,
-    windows: Option<&Windows>,
     unmapped: &mut Vec<String>,
 ) -> Result<(RunReport, BTreeMap<String, Columns>, Era)> {
     let scan = match &run.events {
@@ -583,15 +526,6 @@ fn process_run(
                 }
                 _ => None,
             };
-            if let Some(windows) = windows
-                && !capture
-                    .as_ref()
-                    .and_then(|c| c.capture_ns)
-                    .is_some_and(|ns| windows.contains(ns))
-            {
-                report.frames_excluded += 1;
-                continue;
-            }
             let payload = record.payload();
             let columns = chunks.entry(receiver_id.clone()).or_insert_with(|| {
                 Columns::new(match (prefer_fixed, *width) {
@@ -725,34 +659,23 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-/// Convert a whole session into `frames`, `attempts` and `phases` tables.
+/// Convert a whole session into `frames.parquet` and `conversion.json`.
 ///
-/// Writes `frames.parquet`, `attempts.parquet`, `phases.parquet` and
-/// `conversion.json` (source fingerprint, counts and output hashes) into
-/// `out_dir`. Every file is written to a temporary name and renamed.
+/// Every journal frame is kept, including the time between attempts; readers
+/// select attempt windows by capture time. `conversion.json` records the
+/// source fingerprint, counts and the table hash. Both files are written to a
+/// temporary name and renamed.
 pub fn convert_session(
     vfs: &dyn Vfs,
     out_dir: &Path,
     options: &ConvertOptions,
 ) -> Result<ConversionReport> {
     let report = convert_frames(vfs, out_dir, options)?;
-    let info = session_info(vfs)?;
-    let attempts = crate::annotate::read_attempts(vfs, &info)?;
-    let phases = crate::annotate::read_phases(vfs, &info, &attempts)?;
-    crate::annotate::write_attempts(&out_dir.join("attempts.parquet"), &attempts)?;
-    crate::annotate::write_phases(&out_dir.join("phases.parquet"), &attempts, &phases)?;
-    let mut outputs = serde_json::Map::new();
-    for name in ["frames.parquet", "attempts.parquet", "phases.parquet"] {
-        let path = out_dir.join(name);
-        outputs.insert(
-            name.to_string(),
-            json!({"sha256": sha256_file(&path)?, "bytes": std::fs::metadata(&path)?.len()}),
-        );
-    }
+    let path = out_dir.join("frames.parquet");
     let mut document = report.to_json();
-    document["attempts"] = json!(attempts.len());
-    document["phases"] = json!(phases.len());
-    document["outputs"] = Value::Object(outputs);
+    document["outputs"] = json!({
+        "frames.parquet": {"sha256": sha256_file(&path)?, "bytes": std::fs::metadata(&path)?.len()},
+    });
     let temporary = out_dir.join("conversion.json.tmp");
     std::fs::write(&temporary, serde_json::to_vec_pretty(&document)?)?;
     File::open(&temporary)?.sync_all()?;

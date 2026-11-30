@@ -28,7 +28,7 @@ from typing import Any
 
 from ..protocol.model import CollectionProtocol
 from .events import ARTIFACT_SCHEMA_VERSION, LOG_NAME, PROTOCOL_NAME
-from .log import LogWriter, is_locked, read_log
+from .log import LogLockedError, LogWriter, is_locked, read_log
 from .plan import PlannedTrial
 from .state import SessionState, apply, replay
 
@@ -261,11 +261,16 @@ def discard(paths: DataPaths, session_id: str) -> Path:
         ValueError: The session is recording or has attempts.
     """
     root = paths.folder(session_id)
-    if is_recording(root):
-        raise ValueError("the session is being recorded")
-    if session_state(root).attempts:
-        raise ValueError("only a session without attempts can be discarded")
-    paths.trash.mkdir(parents=True, exist_ok=True)
-    target = paths.trash / f"{session_id}-{time.strftime('%Y%m%dT%H%M%S')}"
-    shutil.move(str(root), target)
+    try:
+        writer, state = open_session(root)
+    except LogLockedError as exc:
+        raise ValueError("the session is being recorded") from exc
+    try:
+        if state.attempts:
+            raise ValueError("only a session without attempts can be discarded")
+        paths.trash.mkdir(parents=True, exist_ok=True)
+        target = paths.trash / f"{session_id}-{new_session_id()}"
+        shutil.move(str(root), target)
+    finally:
+        writer.close()
     return target

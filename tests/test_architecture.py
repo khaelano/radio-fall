@@ -37,9 +37,10 @@ ALLOWED_DEPENDENCIES = {
     "protocol": set(),
     "radio": set(),
     "session": {"protocol"},
+    "recording": {"protocol", "radio"},
     "collection": {"protocol", "radio", "session"},
-    "analysis": {"protocol", "radio", "session"},
-    "apps": {"analysis", "collection", "protocol", "radio", "session"},
+    "analysis": {"protocol", "radio", "recording", "session"},
+    "apps": {"analysis", "collection", "protocol", "radio", "recording", "session"},
 }
 """Project packages each top-level package may import, besides itself."""
 

@@ -58,6 +58,7 @@ csi-radio = "fall_detection.radio.cli:main"
 dev = [
     "dvc>=3.67.1",
     "dvc-ssh>=4.3.0",
+    "hypothesis>=6.100",
     "pytest>=8.0",
     "ruff>=0.17.4",
 ]

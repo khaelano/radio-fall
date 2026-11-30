@@ -9,7 +9,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from fall_detection.recording.views import PerformerView
 
-from ..widgets import PHASE_COLORS, label
+from ..widgets import PHASE_TONES, ScrollContent, label, scroll_panel, status_color
 
 
 class PerformerWindow(QtWidgets.QWidget):
@@ -22,23 +22,24 @@ class PerformerWindow(QtWidgets.QWidget):
         self.view: PerformerView | None = None
         self.display: QtGui.QScreen | None = None
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(48, 48, 48, 48)
-        layout.addStretch()
+        layout.setContentsMargins(36, 36, 36, 36)
+        layout.setSpacing(12)
         self.word = label("WAIT", size=64, bold=True)
-        self.remaining = label(size=64, bold=True)
-        self.title = label(size=28, bold=True)
-        self.instruction = label(size=24)
-        self.setup = label(size=24, bold=True)
-        for widget in (
-            self.word,
-            self.remaining,
-            self.title,
-            self.instruction,
-            self.setup,
-        ):
+        self.remaining = label(size=50, bold=True)
+        for widget in (self.word, self.remaining):
             widget.setAlignment(QtCore.Qt.AlignCenter)
             layout.addWidget(widget)
-        layout.addStretch()
+        instructions = ScrollContent()
+        instruction_layout = QtWidgets.QVBoxLayout(instructions)
+        self.title = label(size=21, bold=True, muted=True)
+        self.instruction = label(size=26)
+        self.setup = label(size=23, bold=True)
+        instruction_layout.addStretch()
+        for widget in (self.title, self.setup, self.instruction):
+            widget.setAlignment(QtCore.Qt.AlignCenter)
+            instruction_layout.addWidget(widget)
+        instruction_layout.addStretch()
+        layout.addWidget(scroll_panel(instructions), 1)
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(50)
@@ -71,20 +72,23 @@ class PerformerWindow(QtWidgets.QWidget):
         """Apply one engine snapshot without changing session state."""
         self.view = view
         self.word.setText(view.word)
-        self.word.setStyleSheet(f"color: {PHASE_COLORS.get(view.phase, '#6c7686')}")
+        tone = PHASE_TONES.get(view.phase, "off")
+        self.word.setStyleSheet(f"color: {status_color(self, tone)}")
         self.title.setText(view.title)
         self.instruction.setText(view.instruction)
         self.setup.setText(view.setup_change or "")
+        self.setup.setVisible(bool(view.setup_change))
         self.tick()
 
     def tick(self) -> None:
         """Count down to the engine's anchored deadline."""
         deadline = self.view.deadline_ns if self.view else None
         self.remaining.setText(
-            str(max(0, math.ceil((deadline - time.monotonic_ns()) / 1e9)))
+            f"{max(0, math.ceil((deadline - time.monotonic_ns()) / 1e9))} s"
             if deadline
             else ""
         )
+        self.remaining.setVisible(deadline is not None)
 
     def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         """Escape leaves fullscreen without touching the recording."""

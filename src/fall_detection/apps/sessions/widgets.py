@@ -19,12 +19,26 @@ PHASE_COLORS = {
     "complete": "#16865d",
     "closed": "#6c7686",
 }
-STATUS_COLORS = {
-    "ok": "#16865d",
-    "warning": "#b98119",
-    "error": "#c04f4f",
-    "off": "#6c7686",
+STATUS_TONES = {
+    "ok": ("#166749", "#79d6ab"),
+    "warn": ("#83540e", "#ffcc78"),
+    "error": ("#9f303c", "#ff9ca8"),
+    "off": ("#4c5e73", "#a9b9cd"),
+    "info": ("#285b94", "#8abbff"),
 }
+PHASE_TONES = {
+    "countdown": "warn",
+    "action": "ok",
+    "recovery": "info",
+    "fault": "error",
+    "complete": "ok",
+}
+SIGNAL_COLORS = (
+    ("#2b6bae", "#6daeff"),
+    ("#aa640e", "#ffb95e"),
+    ("#16765a", "#5bd6ab"),
+    ("#a14f9e", "#e993dc"),
+)
 
 
 def apply_theme(app: QtWidgets.QApplication, dark: bool = False) -> None:
@@ -32,30 +46,94 @@ def apply_theme(app: QtWidgets.QApplication, dark: bool = False) -> None:
     app.setStyle("Fusion")
     palette = QtGui.QPalette()
     for role, color in (
-        (QtGui.QPalette.Window, "#181e27" if dark else "#f1f3f6"),
-        (QtGui.QPalette.Base, "#222a36" if dark else "#ffffff"),
-        (QtGui.QPalette.AlternateBase, "#293341" if dark else "#f5f7fa"),
-        (QtGui.QPalette.Text, "#edf1f6" if dark else "#1e2938"),
-        (QtGui.QPalette.WindowText, "#edf1f6" if dark else "#1e2938"),
-        (QtGui.QPalette.Button, "#293341" if dark else "#ffffff"),
-        (QtGui.QPalette.ButtonText, "#edf1f6" if dark else "#1e2938"),
-        (QtGui.QPalette.Highlight, "#3375bc"),
+        (QtGui.QPalette.Window, "#141c27" if dark else "#edf2f7"),
+        (QtGui.QPalette.Base, "#1e2938" if dark else "#ffffff"),
+        (QtGui.QPalette.AlternateBase, "#263447" if dark else "#f3f6fa"),
+        (QtGui.QPalette.Text, "#edf3fa" if dark else "#182940"),
+        (QtGui.QPalette.WindowText, "#edf3fa" if dark else "#182940"),
+        (QtGui.QPalette.Button, "#263447" if dark else "#ffffff"),
+        (QtGui.QPalette.ButtonText, "#edf3fa" if dark else "#182940"),
+        (QtGui.QPalette.Mid, "#52647b" if dark else "#adbccd"),
+        (QtGui.QPalette.PlaceholderText, "#a9b9cd" if dark else "#4c5e73"),
+        (QtGui.QPalette.Highlight, "#245fb4"),
         (QtGui.QPalette.HighlightedText, "#ffffff"),
     ):
         palette.setColor(role, QtGui.QColor(color))
+    for role in (
+        QtGui.QPalette.Text,
+        QtGui.QPalette.ButtonText,
+        QtGui.QPalette.WindowText,
+    ):
+        palette.setColor(
+            QtGui.QPalette.Disabled,
+            role,
+            QtGui.QColor("#a1afc1" if dark else "#5e6e81"),
+        )
     app.setPalette(palette)
-    app.setFont(QtGui.QFont("Sans Serif", 11))
-    app.setStyleSheet("""
-        QPushButton { padding: 8px 16px; border-radius: 5px; }
-        QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox { padding: 6px; }
-        QGroupBox { font-weight: 600; margin-top: 12px; padding: 12px; }
-        QGroupBox::title { subcontrol-origin: margin; left: 12px; }
-        QTableWidget, QTreeWidget, QListWidget { border: 0; }
-        QProgressBar { min-height: 16px; text-align: center; }
+    app.setFont(QtGui.QFont("Sans Serif", 10))
+    outline = "#405269" if dark else "#a8b8ca"
+    focus = "#8abbff" if dark else "#155abe"
+    app.setStyleSheet(f"""
+        QFrame[panel="true"] {{ background: palette(base); border-radius: 8px; }}
+        QScrollArea {{ border: 0; background: transparent; }}
+        QSplitter[recordingPanels="true"]::handle:horizontal {{
+            background: qlineargradient(x1: 0, y1: 0, x2: 1, y2: 0,
+                stop: 0.34 transparent, stop: 0.35 {outline},
+                stop: 0.65 {outline}, stop: 0.66 transparent);
+        }}
+        QSplitter[recordingPanels="true"]::handle:vertical {{
+            background: qlineargradient(x1: 0, y1: 0, x2: 0, y2: 1,
+                stop: 0.34 transparent, stop: 0.35 {outline},
+                stop: 0.65 {outline}, stop: 0.66 transparent);
+        }}
+        QSplitter[recordingPanels="true"]::handle:hover {{ background: {focus}; }}
+        QTabWidget::pane {{
+            border: 1px solid {outline}; border-radius: 5px; background: palette(window);
+        }}
+        QPushButton, QToolButton {{
+            background: palette(button); border: 1px solid {outline};
+            border-radius: 5px; padding: 5px 10px;
+        }}
+        QPushButton:hover, QToolButton:hover {{ background: palette(alternate-base); }}
+        QPushButton[primary="true"], QToolButton:checked {{
+            background: #245fb4; color: white; border-color: #245fb4;
+        }}
+        QPushButton[primary="true"]:hover {{ background: #1b508f; }}
+        QPushButton:disabled, QPushButton[primary="true"]:disabled {{
+            background: palette(alternate-base); color: palette(button-text);
+            border-color: {outline};
+        }}
+        QLineEdit, QPlainTextEdit {{
+            border: 1px solid {outline}; border-radius: 4px; padding: 4px;
+        }}
+        QTableWidget, QTreeWidget, QListWidget {{
+            border: 1px solid {outline}; border-radius: 4px;
+        }}
+        QPushButton:focus, QToolButton:focus, QLineEdit:focus, QPlainTextEdit:focus,
+        QTableWidget:focus, QTreeWidget:focus, QListWidget:focus {{
+            border: 2px solid {focus};
+        }}
+        QLabel[muted="true"] {{ color: palette(placeholder-text); }}
+        QHeaderView::section {{ background: palette(alternate-base); padding: 4px; }}
+        QProgressBar {{ min-height: 12px; text-align: center; }}
     """)
 
 
-def label(text: str = "", *, size: int = 11, bold: bool = False) -> QtWidgets.QLabel:
+def status_color(widget: QtWidgets.QWidget, level: str) -> str:
+    """Return a status text color with contrast against the active palette."""
+    dark = widget.palette().color(QtGui.QPalette.Window).lightness() < 128
+    return STATUS_TONES.get(level, STATUS_TONES["off"])[dark]
+
+
+def signal_color(widget: QtWidgets.QWidget, index: int) -> str:
+    """Return the receiver trace color for the active palette."""
+    dark = widget.palette().color(QtGui.QPalette.Window).lightness() < 128
+    return SIGNAL_COLORS[index % len(SIGNAL_COLORS)][dark]
+
+
+def label(
+    text: str = "", *, size: int = 10, bold: bool = False, muted: bool = False
+) -> QtWidgets.QLabel:
     """Create a wrapping label with a predictable type size."""
     widget = QtWidgets.QLabel(text)
     widget.setWordWrap(True)
@@ -64,16 +142,104 @@ def label(text: str = "", *, size: int = 11, bold: bool = False) -> QtWidgets.QL
     font.setBold(bold)
     widget.setFont(font)
     widget.setTextFormat(QtCore.Qt.PlainText)
+    widget.setProperty("muted", muted)
     return widget
 
 
-def button(text: str, callback: Callable, layout: Any = None) -> QtWidgets.QPushButton:
+def button(
+    text: str, callback: Callable, layout: Any = None, *, primary: bool = False
+) -> QtWidgets.QPushButton:
     """Create a button and optionally append it to a layout."""
     widget = QtWidgets.QPushButton(text)
+    widget.setProperty("primary", primary)
     widget.clicked.connect(callback)
     if layout is not None:
         layout.addWidget(widget)
     return widget
+
+
+def panel() -> tuple[QtWidgets.QFrame, QtWidgets.QVBoxLayout]:
+    """Create a framed section with the shared spacing."""
+    frame = QtWidgets.QFrame()
+    frame.setProperty("panel", True)
+    layout = QtWidgets.QVBoxLayout(frame)
+    layout.setContentsMargins(12, 10, 12, 10)
+    layout.setSpacing(8)
+    return frame, layout
+
+
+class ScrollContent(QtWidgets.QWidget):
+    """Use the minimum wrapped height when a scroll area fits its contents."""
+
+    def heightForWidth(self, width: int) -> int:
+        """Fit wrapping text without reserving every child's preferred height."""
+        return self.layout().minimumHeightForWidth(width)
+
+
+def scroll_panel(content: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
+    """Allow a panel to scroll whenever its content needs more space."""
+    scroll = QtWidgets.QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+    scroll.setWidget(content)
+    scroll.viewport().setAutoFillBackground(False)
+    content.setAutoFillBackground(False)
+    return scroll
+
+
+def style_plot(plot: Any) -> None:
+    """Match PyQtGraph surfaces and axes to the Qt palette."""
+    palette = QtWidgets.QApplication.palette()
+    ink = palette.color(QtGui.QPalette.Text)
+    plot.setBackground(palette.color(QtGui.QPalette.Base))
+    for name in ("left", "bottom", "top", "right"):
+        axis = plot.getAxis(name)
+        axis.setPen(ink)
+        axis.setTextPen(ink)
+    title = plot.getPlotItem().titleLabel
+    if title.text:
+        title.setText(title.text, color=ink.name(), size="9pt")
+
+
+class Preview(QtWidgets.QLabel):
+    """Keep the most recent frame fitted when the preview panel resizes."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self._frame = QtGui.QPixmap()
+        self.setAlignment(QtCore.Qt.AlignCenter)
+        self.setWordWrap(True)
+        self.setTextFormat(QtCore.Qt.PlainText)
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred
+        )
+        self.setProperty("muted", True)
+        self.show_message(message)
+
+    def show_message(self, message: str) -> None:
+        """Replace the frame with the current video status."""
+        self._frame = QtGui.QPixmap()
+        self.setText(message)
+
+    def show_frame(self, image: QtGui.QImage) -> None:
+        """Replace the preview with a decoded frame."""
+        self._frame = QtGui.QPixmap.fromImage(image)
+        self._fit_frame()
+
+    def _fit_frame(self) -> None:
+        self.setPixmap(
+            self._frame.scaled(
+                self.contentsRect().size(),
+                QtCore.Qt.KeepAspectRatio,
+                QtCore.Qt.SmoothTransformation,
+            )
+        )
+
+    def resizeEvent(self, event: QtGui.QResizeEvent) -> None:
+        """Fit the same frame to the new viewport."""
+        super().resizeEvent(event)
+        if not self._frame.isNull():
+            self._fit_frame()
 
 
 class Bridge(QtCore.QObject):

@@ -17,7 +17,7 @@ from fall_detection.recording.plan import (
 )
 from fall_detection.recording.state import SessionState
 
-from ..widgets import button, label
+from ..widgets import button, label, status_color
 
 
 class QueueEditor(QtWidgets.QDialog):
@@ -36,12 +36,17 @@ class QueueEditor(QtWidgets.QDialog):
         self.setWindowTitle("Edit queue")
         self.resize(1120, 670)
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(
-            label(
-                f"{state.locked_count} trials locked · permanent trial numbers are preserved",
-                bold=True,
-            )
+        layout.addWidget(label("Edit queue", size=20, bold=True))
+        locked = label(
+            f"Locked trials: {state.locked_count}. These are the first trials in the queue "
+            "that have an attempt or are already resolved. The table shows the remaining trials.",
+            muted=True,
         )
+        if self.draft.locked:
+            locked.setToolTip(
+                ", ".join(str(trial.trial) for trial in self.draft.locked)
+            )
+        layout.addWidget(locked)
         self.table = QtWidgets.QTableWidget(0, len(EDITABLE_FIELDS) + 1)
         self.table.setHorizontalHeaderLabels(
             ["Trial", *[f.replace("_", " ").capitalize() for f in EDITABLE_FIELDS]]
@@ -53,28 +58,44 @@ class QueueEditor(QtWidgets.QDialog):
         )
         self.table.itemChanged.connect(self.cell_changed)
         layout.addWidget(self.table)
-        actions = QtWidgets.QHBoxLayout()
+        actions = QtWidgets.QGridLayout()
+        selection = QtWidgets.QHBoxLayout()
+        queue = QtWidgets.QHBoxLayout()
+        actions.addWidget(label("Selected trials", bold=True), 0, 0)
+        actions.addWidget(label("Queue", bold=True), 1, 0)
+        actions.addLayout(selection, 0, 1)
+        actions.addLayout(queue, 1, 1)
         for text, callback in (
-            ("↑", lambda: self.edit("shift", -1)),
-            ("↓", lambda: self.edit("shift", 1)),
+            ("Move up", lambda: self.edit("shift", -1)),
+            ("Move down", lambda: self.edit("shift", 1)),
             ("Duplicate", lambda: self.edit("duplicate")),
             ("Remove", lambda: self.edit("remove")),
             ("Bulk edit…", self.bulk),
+        ):
+            button(text, callback, selection)
+        selection.addStretch()
+        for text, callback in (
             ("Add from protocol…", self.add_protocol),
             ("New scenario…", self.add_custom),
             ("Save as protocol…", self.save_protocol),
         ):
-            button(text, callback, actions)
+            button(text, callback, queue)
+        queue.addStretch()
         layout.addLayout(actions)
         self.reason = QtWidgets.QLineEdit()
         self.reason.setPlaceholderText("Reason for this queue change")
-        layout.addWidget(self.reason)
+        reason = QtWidgets.QFormLayout()
+        reason.addRow("&Reason", self.reason)
+        layout.addLayout(reason)
         self.error = label()
-        self.error.setStyleSheet("color: #c04f4f")
+        self.error.setStyleSheet(f"color: {status_color(self, 'error')}")
         layout.addWidget(self.error)
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
         )
+        apply = buttons.button(QtWidgets.QDialogButtonBox.Ok)
+        apply.setText("Apply queue changes")
+        apply.setProperty("primary", True)
         buttons.accepted.connect(self.commit)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

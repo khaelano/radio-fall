@@ -74,8 +74,9 @@ of the preview cache.
 
 ## CSI gap heatmap
 
-The live view of `csi-live` and the collection console of `csi-sessions` both include a **CSI gaps** tab. Each row is
-one configured receiver; columns follow a common synchronized capture-time axis
+The live view of `csi-live` and **Radio details** in the `csi-sessions` console
+both include a **CSI gaps** tab. Each row is one configured receiver. The
+columns follow a common synchronized capture-time axis
 relative to the current host monotonic time. The window control selects one to
 ten seconds of history. The receiver selector still selects the phase/amplitude
 stream; the gap tab always compares all receivers.

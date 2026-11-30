@@ -84,7 +84,7 @@ def plot_attempt(session, key: str, cancelled: Event) -> dict:
         present = (np.histogram(times, edges)[0] > 0).astype(float)
         result["receivers"][receiver] = {
             "time": times[::stride],
-            "motion": motion[::stride],
+            "motion": _peaks(motion, stride)[: len(times[::stride])],
             "amplitude": amplitudes[::stride].T,
             "rssi": np.array([records["rssi"][i] for i in indices])[::stride],
             "coverage_time": edges[:-1],
@@ -94,38 +94,44 @@ def plot_attempt(session, key: str, cancelled: Event) -> dict:
 
 
 def session_coverage(session, cancelled: Event) -> dict:
-    """One-second packet presence for each receiver across the whole session."""
-    raw = session.frames.frames(columns=["receiver_id", "capture_time_ns"])
-    import pyarrow as pa
+    """One-second packet presence for each receiver across the whole session.
 
-    data = pa.table(raw).to_pydict()
+    Columns stay in Arrow and NumPy; a session with millions of frames takes a
+    fraction of a second and never builds per-frame Python objects.
+    """
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    table = pa.table(session.frames.frames(columns=["receiver_id", "capture_time_ns"]))
+    table = table.filter(pc.is_valid(table.column("capture_time_ns")))
     if cancelled.is_set():
         raise Cancelled
-    rows = [
-        (r, t)
-        for r, t in zip(data["receiver_id"], data["capture_time_ns"], strict=True)
-        if t is not None
-    ]
-    if not rows:
+    if table.num_rows == 0:
         return {"origin_ns": 0, "receivers": {}}
-    origin = min(t for _, t in rows)
-    end = max(t for _, t in rows)
-    edges = np.arange(0, max(1, (end - origin) / 1e9) + 1, 1)
-    return {
-        "origin_ns": origin,
-        "receivers": {
-            r: (
-                edges[:-1],
-                (
-                    np.histogram(
-                        [(t - origin) / 1e9 for name, t in rows if name == r], edges
-                    )[0]
-                    > 0
-                ).astype(float),
-            )
-            for r in sorted({r for r, _ in rows})
-        },
-    }
+    times = table.column("capture_time_ns").to_numpy()
+    origin = int(times.min())
+    seconds = (times - origin) // 1_000_000_000
+    edges = np.arange(int(seconds.max()) + 2)
+    encoded = pc.dictionary_encode(table.column("receiver_id")).combine_chunks()
+    codes = encoded.indices.to_numpy()
+    names = encoded.dictionary.to_pylist()
+    receivers = {}
+    for code, name in sorted(enumerate(names), key=lambda item: item[1]):
+        present = np.zeros(len(edges) - 1)
+        present[np.unique(seconds[codes == code])] = 1.0
+        receivers[name] = (edges[:-1].astype(float), present)
+    return {"origin_ns": origin, "receivers": receivers}
+
+
+def _peaks(values: np.ndarray, stride: int) -> np.ndarray:
+    """Maximum of each group of ``stride`` values, so short bursts stay visible."""
+    if stride <= 1:
+        return values
+    count = len(values) // stride * stride
+    pooled = values[:count].reshape(-1, stride).max(axis=1)
+    if count < len(values):
+        pooled = np.append(pooled, values[count:].max())
+    return pooled
 
 
 def video_frame(
@@ -141,7 +147,8 @@ def video_frame(
             s
             for s in recorded.segments
             if s.first_ns is not None
-            and s.first_ns <= at_ns <= (s.last_ns or s.first_ns)
+            and s.first_ns <= at_ns
+            and (s.last_ns is None or at_ns <= s.last_ns)
         ),
         None,
     )

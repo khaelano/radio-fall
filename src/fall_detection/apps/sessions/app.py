@@ -44,8 +44,8 @@ def _parser() -> argparse.ArgumentParser:
         metavar="DEVICE",
         help="optional V4L2 camera, e.g. /dev/video0; test: in simulation",
     )
-    parser.add_argument("--video-width", type=int, default=640)
-    parser.add_argument("--video-height", type=int, default=480)
+    parser.add_argument("--video-width", type=int, default=1280)
+    parser.add_argument("--video-height", type=int, default=720)
     parser.add_argument("--video-fps", type=int, default=30)
     parser.add_argument(
         "--continuous",

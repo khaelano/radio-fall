@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6 import QtCore, QtWidgets
 
 from fall_detection.recording.layout import DataPaths
-from fall_detection.recording.library import SessionEntry, scan
+from fall_detection.recording.library import FORMS, SessionEntry, scan
 
 from .widgets import Jobs, button, label
 
@@ -25,13 +25,25 @@ class LibraryPage(QtWidgets.QWidget):
         header = QtWidgets.QHBoxLayout()
         header.addWidget(label("Sessions", size=24, bold=True))
         header.addStretch()
-        button("New session", lambda: self.action.emit("new", None), header)
         self.refresh_button = button("Refresh", self.refresh, header)
+        button(
+            "New session", lambda: self.action.emit("new", None), header, primary=True
+        )
         layout.addLayout(header)
+        filters = QtWidgets.QHBoxLayout()
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText("Search participant, date, or session")
+        self.search.setAccessibleName("Search sessions")
         self.search.textChanged.connect(self.filter_rows)
-        layout.addWidget(self.search)
+        filters.addWidget(self.search, 1)
+        self.form_filter = QtWidgets.QComboBox()
+        self.form_filter.setAccessibleName("Session status")
+        self.form_filter.addItem("All statuses", None)
+        for form in FORMS:
+            self.form_filter.addItem(form.capitalize(), form)
+        self.form_filter.currentIndexChanged.connect(self.filter_rows)
+        filters.addWidget(self.form_filter)
+        layout.addLayout(filters)
         self.table = QtWidgets.QTreeWidget()
         self.table.setHeaderLabels(
             [
@@ -58,23 +70,36 @@ class LibraryPage(QtWidgets.QWidget):
         for name, text in (
             ("resume", "Resume"),
             ("review", "Review"),
-            ("seal", "Seal"),
-            ("discard", "Discard empty"),
-            ("convert", "Convert legacy"),
         ):
             self.buttons[name] = button(
                 text, lambda _checked=False, n=name: self.invoke(n), actions
             )
+        self.more = QtWidgets.QPushButton("More actions")
+        menu = QtWidgets.QMenu(self.more)
+        for name, text in (
+            ("seal", "Seal"),
+            ("convert", "Convert legacy"),
+            ("discard", "Discard empty"),
+        ):
+            self.buttons[name] = menu.addAction(
+                text, lambda _checked=False, n=name: self.invoke(n)
+            )
+        self.more.setMenu(menu)
+        actions.addWidget(self.more)
         actions.addStretch()
         layout.addLayout(actions)
-        self.message = label(str(paths.sessions.resolve()))
+        self.message = label(str(paths.sessions.resolve()), muted=True)
         layout.addWidget(self.message)
         self.update_actions()
 
     def selected(self) -> SessionEntry | None:
         """Return the selected session, ignoring date group rows."""
         item = self.table.currentItem()
-        return item.data(0, QtCore.Qt.UserRole) if item is not None else None
+        return (
+            item.data(0, QtCore.Qt.UserRole)
+            if item is not None and not item.isHidden()
+            else None
+        )
 
     def refresh(self) -> None:
         """Load logs in a background job, preserving the current selection."""
@@ -118,7 +143,6 @@ class LibraryPage(QtWidgets.QWidget):
             f"{len(entries)} sessions · {self.paths.sessions.resolve()}"
         )
         self.filter_rows()
-        self.update_actions()
 
     def failed(self, message: str) -> None:
         """Keep the current library on a scan failure."""
@@ -129,15 +153,21 @@ class LibraryPage(QtWidgets.QWidget):
     def filter_rows(self) -> None:
         """Filter only in-memory rows, without touching the open review."""
         query = self.search.text().strip().casefold()
+        form = self.form_filter.currentData()
         for index in range(self.table.topLevelItemCount()):
             group = self.table.topLevelItem(index)
             visible = False
             for row in range(group.childCount()):
                 item = group.child(row)
-                match = query in " ".join(item.text(c) for c in range(7)).casefold()
+                entry = item.data(0, QtCore.Qt.UserRole)
+                match = (form is None or entry.form == form) and (
+                    query
+                    in f"{group.text(0)} {' '.join(item.text(c) for c in range(7))}".casefold()
+                )
                 item.setHidden(not match)
                 visible |= match
             group.setHidden(not visible)
+        self.update_actions()
 
     def update_actions(self) -> None:
         """Enable only actions valid for the selected session form."""
@@ -153,6 +183,10 @@ class LibraryPage(QtWidgets.QWidget):
         }
         for name, widget in self.buttons.items():
             widget.setEnabled(enabled[name])
+            widget.setVisible(enabled[name])
+        self.more.setVisible(
+            any(enabled[name] for name in ("seal", "convert", "discard"))
+        )
 
     def invoke(self, name: str) -> None:
         """Request an action for the selected row."""

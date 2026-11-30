@@ -14,17 +14,14 @@ their generated outputs have been removed from the repository;
 retained model-pilot results are summarized in
 [fall model pilots](reports/fall-model-pilots.md).
 
-Raw participant recordings are immutable. Recordings and reusable derived
-datasets belong under `data/` and are versioned with DVC. Notebook run history
-(including checkpoints and normalizers) belongs under
-`artifacts/notebooks/<notebook-name>/<run-id>/`. Latest verified ONNX bundles
-belong under `artifacts/model/<model-name>/`. The two directories are versioned
-independently by `artifacts/notebooks.dvc` and `artifacts/model.dvc`, with contents
-excluded from Git.
-Live-view journals of `csi-live` default to `data/experiments/viewer/`, outside the
-DVC-tracked `data/raw/`. Git ignores detector run folders
-(`data/experiments/detector/native-*`); runs worth keeping are added with DVC,
-as the 12 November runs are in `runs-20261112`.
+Raw participant recordings are immutable. The `rtx` DVC remote stores the full
+recording dataset and preserved originals. The laptop sample is the Akmal
+session used by the notebooks. DVC also tracks retained raw engineering
+captures, verified ONNX bundles under `artifacts/model/<model-name>/`, and
+baseline model files. Notebook run history under
+`artifacts/notebooks/<notebook-name>/<run-id>/`, derived datasets, predictions,
+and detector profiles are generated locally. Live-view journals of `csi-live`
+default to `data/experiments/viewer/`.
 Retired `data/processed/amplitude_sequence_v2/` and `_v3/` were removed from
 the workspace; current exports use `amplitude_sequence/{96,120}hz/`. Historical
 split tables can still reference the retired paths and require the earlier DVC
@@ -47,7 +44,7 @@ on their hardware and data, and are not reproduced here.
 
 - **Where they live:** code in `analysis/baselines/{wifall,falldefi}/`,
   guides in [`docs/baselines/`](baselines/), and run outputs in
-  `artifacts/baselines/<name>/<run>/` (DVC). They run as modules
+  `artifacts/baselines/<name>/<run>/`, with model files in DVC. They run as modules
   (`uv run python -m fall_detection.analysis.baselines.<name>`) or through
   `notebooks/latest/04_wifall.ipynb` and `05_falldefi.ipynb`. Our adaptations
   and their smoke results are listed under [Implemented](#implemented).

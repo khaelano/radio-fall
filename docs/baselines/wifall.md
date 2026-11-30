@@ -127,8 +127,9 @@ batch = represent_windows(windows, **bundle["representation"])
 predictions = bundle["detector"].predict(batch)
 ```
 
-Git does not ignore `artifacts/baselines/wifall/`; keep a run with
-`uv run dvc add artifacts/baselines/wifall/<run>` and commit only the `.dvc` file.
+To version the model, run `uv run --no-sync dvc add artifacts/baselines/wifall/<run>`
+and commit the `.dvc` file and Git ignore entry. DVC excludes the predictions
+and report.
 
 ## Evaluation
 

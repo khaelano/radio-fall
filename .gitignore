@@ -27,11 +27,7 @@ src/*.egg-info/
 # Regenerable figures
 /docs/figures/
 
-# Artifact subdirectories are DVC outputs; their .dvc files stay in Git. Name
-# each output: DVC skips any .dvc file or directory its Git library reports as
-# ignored, and that library treats both `/artifacts/*` (despite a negation) and
-# `/artifacts/*/` as ignoring the .dvc files, so DVC commands without targets
-# skipped these outputs. Add a line for each new artifact directory.
+# Published model files live in DVC. Notebook run files are generated locally.
 /artifacts/model/
 /artifacts/notebooks/
 

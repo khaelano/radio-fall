@@ -4,3 +4,15 @@
 
 # Track sealed session archives. Working folders can still be resumed.
 /data/raw/sessions/*/
+
+# Regenerate these from recordings, annotations and experiment settings.
+/data/interim/
+/data/processed/
+/data/splits/
+/artifacts/notebooks/
+/artifacts/baselines/*/*/*
+!/artifacts/baselines/*/*/model.joblib
+/data/experiments/detector/**/capture-summary.json
+/data/experiments/detector/**/predictions.jsonl
+/data/experiments/detector/**/operator-profile-*.json
+/data/experiments/detector/runs-20261112/

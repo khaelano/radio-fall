@@ -22,5 +22,5 @@ Run a baseline as a module, for example:
 uv run python -m fall_detection.analysis.baselines.falldefi --help
 ```
 
-Outputs belong under `artifacts/baselines/<name>/<run>/`, tracked with
-`uv run dvc add`. Tests are in `tests/analysis/baselines/`.
+Outputs belong under `artifacts/baselines/<name>/<run>/`. Adding a run directory
+to DVC versions its fitted `model.joblib`. Tests are in `tests/analysis/baselines/`.

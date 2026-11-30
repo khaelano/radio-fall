@@ -452,6 +452,9 @@ def test_console_panels_resize_and_scroll_with_collapsed_diagnostics(
 
 def test_closing_camera_flushes_final_segment_into_log(window, app):
     start(app, window, video=True)
+    # Presses within the engine's 0.4 s debounce after the session opens are
+    # ignored; on a fast machine Start is enabled sooner than that.
+    QtTest.QTest.qWait(450)
     window.console.primary_action()
     wait(app, lambda: window.console.view.phase == "action")
     time.sleep(0.4)

@@ -17,6 +17,25 @@ excluded from Git. Recordings and reusable derived datasets remain in `data/`.
 - `01_03_amplitude_spectral.ipynb` compares spectrograms of the squared
   difference, the signed difference and the Hampel-filtered amplitude, from
   the arrays staged by `02_preprocess`.
+- `01_04_pc_spectrum.ipynb` compares the `pcspec_gru` input of falls,
+  transitions and the strongest continuous non-fall moments: 4 s windows
+  centred on the main burst, standardized with the published bundle's
+  normalizer and passed through the Rust `PcSpectrumFrontEnd`. It trains no
+  model and writes nothing.
+- `01_05_quiet_floor.ipynb` draws the same burst-centred windows as `01_04`
+  with and without the causal quiet floor of the
+  [quiet-floor report](../docs/reports/pcspec-quiet-floor-2026-11-26.md):
+  the session timeline, the attempt raster, the class-average difference and
+  the burst score of both participants. It trains no model and writes nothing.
+- `01_06_preprocessing_figures.ipynb` draws, for the thesis, raw amplitude
+  heatmaps of one fall and one non-fall (`walk_to_sit`) window, then each step
+  of the `pcspec_gru` input: the Hampel filter (on the fall window with the
+  most outlier spikes, which recur with one receiver's packet cycle), then, on
+  the burst-centred fall window, the signed difference, the per-window
+  principal components, their STFT, the sum and logarithm, and the combination
+  of receivers, with equation images for the first two steps. It recomputes the Rust front end in NumPy to draw the
+  intermediate stages and asserts that the result matches. It writes PNG and
+  SVG files to the Git-ignored `docs/figures/preprocessing/`.
 - `02_preprocess.ipynb` directly defines dataset selection, filtering, squared
   differences, cue labels, windows, exports, and stage figures. Its
   `EXPORT_VARIANTS` also write alternative signals for the same windows to
@@ -68,6 +87,13 @@ excluded from Git. Recordings and reusable derived datasets remain in `data/`.
   its own unit and per attempt (an attempt is predicted a fall when any of its
   units is). `EXTRA_TRAINING_RUNS` adds sequence runs on the same windows and
   attempts, such as a representation variant.
+- `06_01_pcspec_cnn_metrics.ipynb` scores `pcspec_gru-4s` and the earlier
+  `cnn-4s` from their saved test predictions at the bundles' 0.5 threshold:
+  accuracy, precision, recall, F1 and confusion matrices per window and per
+  attempt, on the two session holdouts (seed 42 for both, and `pcspec_gru`
+  seeds 42–45) and on the published bundles' random split. It trains nothing
+  and writes figures and tables to the Git-ignored `docs/figures/evaluation/`
+  ([report](../docs/reports/pcspec-cnn-metrics-2026-11-27.md)).
 
 `SAMPLE = True` in `02_preprocess` and `03_training` limits a run to the Akmal
 session (9 November 13:15) and, in training, to 2 s windows with automatic

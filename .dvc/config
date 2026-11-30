@@ -5,3 +5,5 @@
     url = /home/fall-detector/dvcstore
 ['remote "laptop-remote"']
     url = ssh://khaelano@100.93.136.64/home/khaelano/dvcstore
+['remote "rtx"']
+    url = ssh://fall-detector@100.115.49.18/home/fall-detector/dvcstore

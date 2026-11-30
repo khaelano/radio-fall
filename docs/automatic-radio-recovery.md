@@ -19,10 +19,14 @@ is never treated as a valid packet. Recovery then:
    An active collection attempt becomes invalid and its partial CSI/video files
    are retained. The operator must retry or skip it.
 2. Closes the serial port, sending best-effort stop commands to the gateway and
-   relayed transmitter. Reconnection starts after three seconds (two in
-   the detector) and backs off
-   linearly to at most 30 seconds while hardware remains unavailable; a run that
-   accepted data resets the backoff. Stopping the application cancels retries.
+   relayed transmitter. While the gateway's USB node (`connection.gateway_port`)
+   is missing, the session reports `waiting_for_gateway` and looks for the node
+   every 250 ms; waiting starts no run and creates no journal. One second after
+   the node reappears, which leaves time for udev permissions and the gateway
+   boot, the next run starts. Other failures wait three seconds (two in the
+   detector) and back off linearly to at most 30 seconds; a run that accepted
+   data resets the backoff, and unplugging the gateway during the delay ends
+   it. Stopping the application cancels retries.
 3. Discovers the configured gateway identity. A gateway still configured for an
    older run receives that run's stop command. After a failure, a faulted relay
    epoch is restarted with USB frame type 31 and payload `CRRC`; firmware without
@@ -36,26 +40,37 @@ is never treated as a valid packet. Recovery then:
    and clear a recoverable fault when it receives a new authenticated peer boot
    epoch. Active runs still fail on a peer restart.
 5. Starts a fresh run ID, clock fit, receiver ledger, availability grid and
-   transport journal. The journal manifest's `recovery` field and a
-   `run_resuming` event name the previous run and failure. Readiness returns
-   after fresh status and data arrive from all configured receivers.
+   transport journal. The journal is created once the gateway and transmitter
+   have accepted the run configuration, so failed startup attempts leave no
+   directory. The manifest's `recovery` field and a `run_resuming` event name
+   the last journaled run and why it ended. Readiness returns after fresh
+   status and data arrive from all configured receivers.
 
 The C5 and companion release a latched UART fault only after their active run
 ends. The C5's three-second control lease still stops sensing if host control
 disappears.
 
-Failures that would recur on every run stop the session instead of retrying:
-identity, profile or boot mismatches, refused or rejected control commands,
-missing firmware capabilities, invalid configuration and journal or storage
-errors (`radio_transport::session::recoverable`). Interrupted links, timeouts,
-lost status or reference evidence, receiver reboots and record-queue overflow
-start a new run. Python storage failures do not stop acquisition: the Rust
+Since 30 November 2026 no radio failure stops the session; only an invalid
+configuration, which is checked before the first run, does. Failures that recur
+until something outside the session changes are retried every 30 seconds
+instead of backing off: identity, profile or boot mismatches, refused or
+rejected control commands, missing firmware capabilities and journal or storage
+errors (`radio_transport::session::transient`). Health marks them `persistent`,
+and the status line names the failure and the retry delay, so a board can be
+replaced, reflashed or reprovisioned while the application stays open. Before
+that date these failures stopped the session. Interrupted links, port-open
+errors, timeouts, lost status or reference evidence, receiver reboots,
+record-queue overflow and panics inside a run start a new run after the linear
+backoff. Python storage failures do not stop acquisition: the Rust
 journal already holds every acknowledged envelope, and `LiveRadio` reports the
-failure and invalidates the attempt.
+failure and invalidates the attempt. An exception in `LiveRadio`'s delivery
+thread is reported in the status line, and delivery continues.
 
 The retry and classification logic is covered offline by
 `tests/radio/test_native_session.py` against a fake gateway, which neither
-reboots nor faults its relay. The
+reboots nor faults its relay. It includes waiting for an unplugged gateway
+node, resuming when the node returns and retrying a persistent identity
+mismatch; the waiting behavior has not been checked on hardware. The
 [18 November hardware check](#hardware-check-18-november-2026) exercised the
 native session's USB-loss and relay-recovery paths through `fall-detect`; the
 3 November validation predates the native session.

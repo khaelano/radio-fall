@@ -1,186 +1,120 @@
-"""Command line of ``csi-sessions``: record new sessions and review existing ones.
-
-The window lists the sessions in ``--sessions-dir``. **New session** records
-one with the collection console; selecting a session opens it for review,
-signal inspection and curated export. Collection options on the command line
-only preselect values in the setup form, except ``--resume-session``, which
-starts recording at once.
-"""
+"""CLI and graphical entry point for recording, reviewing, and sealing sessions."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 from collections.abc import Sequence
-from contextlib import ExitStack
 from pathlib import Path
 
-from fall_detection.apps.common.pacing import add_fps_argument
-from fall_detection.apps.common.qt import QtUnavailableError, qt_application
-from fall_detection.radio.live import LiveRadio
-from fall_detection.radio.settings import add_live_arguments, resolve_settings
+from fall_detection.radio.settings import add_live_arguments
+from fall_detection.recording.layout import DataPaths
 
 DEFAULT_SESSIONS_DIR = Path("data/raw/sessions")
-DEFAULT_ANNOTATIONS_DIR = Path("data/annotations")
-EXAMPLES = """\
-examples:
-  csi-sessions                          browse data/raw/sessions; record from the toolbar
-  csi-sessions --new                    open the New session form right away
-  csi-sessions --new --video-device /dev/video2
-                                        preselect a DroidCam camera
-  csi-sessions --resume-session data/raw/sessions/<id>
-                                        continue an unfinished session folder
-  csi-sessions data/raw/sessions/<id>.zip
-                                        open one session or archive for review
-"""
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="csi-sessions",
-        description="Record new fall-detection sessions and review existing ones.",
-        epilog=EXAMPLES,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        prog="csi-sessions", description="Record and review CSI sessions."
+    )
+    parser.add_argument("--sessions-dir", type=Path, default=DEFAULT_SESSIONS_DIR)
+    navigation = parser.add_mutually_exclusive_group()
+    navigation.add_argument(
+        "--new", action="store_true", help="open the new-session form"
+    )
+    navigation.add_argument("--resume", metavar="ID", help="resume a paused session")
+    navigation.add_argument(
+        "--review", metavar="ID", help="review a paused or sealed session"
     )
     parser.add_argument(
-        "session",
-        nargs="?",
-        type=Path,
-        help="optional individual session folder or archive to open",
-    )
-    parser.add_argument(
-        "--sessions-dir",
-        type=Path,
-        default=DEFAULT_SESSIONS_DIR,
-        help="folder listed in the browser and receiving new sessions",
-    )
-    parser.add_argument(
-        "--annotations-dir",
-        type=Path,
-        default=DEFAULT_ANNOTATIONS_DIR,
-        help="folder where reviews are saved, one subfolder per session id",
-    )
-    record = parser.add_argument_group("recording")
-    record.add_argument(
-        "--new",
+        "--simulate",
         action="store_true",
-        help="open the New session form at startup",
+        help="use deterministic simulated radios; camera test pattern is test:",
     )
-    record.add_argument(
-        "--resume-session",
-        type=Path,
-        metavar="SESSION_DIR",
-        help="resume recording this saved session folder at startup",
+    parser.add_argument("--dark", action="store_true", help="use the dark palette")
+    parser.add_argument(
+        "--protocol", type=Path, help="protocol preselected in the new-session form"
     )
-    record.add_argument(
-        "--protocol",
-        type=Path,
-        help="scenario protocol JSON preselected in the setup form",
+    parser.add_argument(
+        "--participant", help="participant prefilled in the new-session form"
     )
-    record.add_argument(
+    parser.add_argument(
+        "--camera",
+        "--video-device",
+        metavar="DEVICE",
+        help="optional V4L2 camera, e.g. /dev/video0; test: in simulation",
+    )
+    parser.add_argument("--video-width", type=int, default=640)
+    parser.add_argument("--video-height", type=int, default=480)
+    parser.add_argument("--video-fps", type=int, default=30)
+    parser.add_argument(
         "--continuous",
         action="store_true",
-        help="preselect continuous activity recording in segments",
+        help="preselect continuous non-fall recording",
     )
-    record.add_argument(
-        "--segment-seconds",
-        type=float,
-        default=300,
-        help="continuous segment duration (default: 300 s)",
+    parser.add_argument("--segment-seconds", type=float, default=60)
+    parser.add_argument("--segments", type=int, default=60)
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("list", help="list sessions without opening Qt or hardware")
+    seal = commands.add_parser("seal", help="archive a paused session")
+    seal.add_argument("session_id")
+    convert = commands.add_parser(
+        "convert-legacy", help="write a separate format-3 archive of a schema-2 session"
     )
-    record.add_argument(
-        "--segments",
-        type=int,
-        default=288,
-        help="maximum number of continuous segments (default: 288)",
-    )
-    record.add_argument(
-        "--video-device",
-        help="DroidCam USB virtual webcam preselected, e.g. /dev/video2",
-    )
-    record.add_argument("--video-width", type=int, default=1280)
-    record.add_argument("--video-height", type=int, default=720)
-    record.add_argument(
-        "--video-fps",
-        type=int,
-        default=30,
-        help="requested camera/encoder frame rate, independent of UI refresh",
-    )
-    record.add_argument(
-        "--recording-flush-seconds",
-        type=float,
-        default=5,
-        help="interval between background recording writes (default: 5 s)",
-    )
-    add_fps_argument(record)
+    convert.add_argument("source", type=Path)
+    convert.add_argument("destination", type=Path)
     add_live_arguments(parser)
     return parser
 
 
-def _radio_text(args: argparse.Namespace) -> str:
-    """Describe the radio setup for the setup form without opening hardware."""
-    try:
-        settings = resolve_settings(args)
-    except (OSError, ValueError) as exc:
-        return f"configuration problem: {exc}"
-    profile = settings.profile
-    port = args.gateway_port or "no gateway port configured"
-    return (
-        f"{profile.profile_id} · {profile.band} ch {profile.channel} · "
-        f"{len(settings.inventory.receivers)} receivers · gateway {port}"
-    )
-
-
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the session browser and collection console."""
-
+    """Run a command or the three-page graphical sessions application."""
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.continuous and args.protocol is not None:
-        parser.error("--continuous cannot be combined with --protocol")
-    if args.continuous and args.video_device:
-        parser.error("continuous mode currently supports CSI only")
-    if args.resume_session is not None and (args.protocol or args.continuous):
-        parser.error("--resume-session uses the saved protocol and mode")
-    if args.resume_session is not None and args.new:
-        parser.error("choose either --new or --resume-session")
+    if args.segments < 1 or args.segment_seconds <= 0:
+        parser.error("segment length and count must be positive")
+    paths = DataPaths(args.sessions_dir)
     try:
-        # The window modules import Qt at module level, so import them only
-        # after confirming that the optional dependencies are present.
-        import pyqtgraph as pg
+        if args.command == "seal":
+            from fall_detection.recording.library import seal
 
-        application = qt_application("csi-sessions")
-    except (ImportError, QtUnavailableError):
-        print(
-            "PySide6 and pyqtgraph are required; install with: uv sync --extra radio",
-            file=sys.stderr,
-        )
-        return 2
-    from PySide6 import QtCore
+            print(seal(paths, args.session_id, progress=print))
+        elif args.command == "convert-legacy":
+            from fall_detection.recording.legacy import convert_to_archive
 
-    from .window import SessionsWindow
+            convert_to_archive(args.source, args.destination, progress=print)
+            print(args.destination)
+        elif args.command == "list":
+            from fall_detection.recording.library import scan
 
-    pg.setConfigOptions(antialias=False, imageAxisOrder="row-major")
-    source = args.session if args.session is not None else args.sessions_dir
-    window = SessionsWindow(
-        source,
-        args.annotations_dir,
-        options=args,
-        sessions_dir=args.sessions_dir,
-        radio_factory=LiveRadio,
-        radio_text=_radio_text(args),
-    )
-    with ExitStack() as resources:
-        resources.callback(window.finish_collection)
-        window.show()
-        if args.resume_session is not None:
-            QtCore.QTimer.singleShot(
-                0, lambda: window.resume_session(args.resume_session)
-            )
-        elif args.new:
-            QtCore.QTimer.singleShot(0, window.new_session)
-        return application.exec()
+            for entry in scan(paths):
+                print(
+                    f"{entry.session_id}  {entry.form:<10} {entry.participant_id:<12} "
+                    f"{entry.resolved}/{entry.planned} resolved, {entry.accepted} accepted"
+                    + (f"  ({entry.detail})" if entry.detail else "")
+                )
+        else:
+            from fall_detection.apps.common.qt import qt_application
+
+            from .shell import SessionsWindow
+            from .widgets import apply_theme
+
+            app = qt_application("csi-sessions")
+            apply_theme(app, args.dark)
+            window = SessionsWindow(args)
+            window.show()
+            from PySide6 import QtCore
+
+            QtCore.QTimer.singleShot(0, window.initial_action)
+            try:
+                return app.exec()
+            finally:
+                window.shutdown()
+    except (OSError, ValueError, RuntimeError, ImportError) as exc:
+        print(f"csi-sessions: {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

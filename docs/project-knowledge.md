@@ -131,46 +131,24 @@ on their hardware and data, and are not reproduced here.
   26 % of the time. Rules that require every receiver at once discard most
   windows ([report](reports/falldefi-smoke-2026-11-22.md#receiver-gaps-in-this-session)).
 
-- **Reviews and archive resolution (13 November 2026):** the mutable review
-  lives at `data/annotations/<session-id>/session_review.json`, tracked in Git.
-  The `radio_storage` crate resolves the archive in `data/raw/sessions` (checking
-  its predecessor in `data/old_raw/sessions`) together with the review and
-  returns effective attempts; the analysis loader and notebooks use it through
-  `fall_detection._radio_native`. The Python `fall_detection.storage` package is retired. Reviews change a derived export's identity but never `frames.parquet`.
-  The session inspector opens session directories and version-3 archives
-  alike. An archive is read in place; only the selected attempt's video clip is
-  extracted, to `data/interim/inspector_media/`. Reviews are saved to
-  `data/annotations`.
-  See [storage layout specification](storage-layout-spec.md#43-resolving-a-recording-and-its-review).
-- **Typed frame storage and version-3 archives (13 November 2026):** the Rust
-  `radio_storage` crate converts raw journals and events into
-  `data/interim/frames/<session-id>/{frames,attempts,phases}.parquet` and writes
-  version-3 archives in `data/raw/sessions/` (the pre-schema-3 originals moved to `data/old_raw/sessions/`). On the three non-empty
-  archives 4,527,879 CSV rows matched the tables with no mismatch, and the
-  archives shrank from 11.9 GB to 6.63 GB (video unchanged). `FrameStore.ensure`
-  holds an advisory lock on `<frames_dir>.lock` (as do `storage_convert` and
-  `radio_storage convert`), so concurrent conversions of one session run one at a
-  time and later callers reuse the result. It reuses tables only if they still
-  match the sizes and SHA-256 hashes in `conversion.json`, hashing each written
-  file once (`verified.json` remembers checked files), and rebuilds tables that
-  do not. The analysis
-  pipeline, phase and integrity analysis, and the session inspector read the
-  tables. One Rust-era hardware session (18 November, two one-minute collector
-  segments, four receivers) passed `tools/processing/check_storage_equivalence.py`
-  (retired afterwards; last present at `af07916`): all 45,824 frames matched
-  their CSV rows with no mismatch
-  ([status report](reports/architecture-rehaul-status-2026-11-13.md#update-18-november)).
-  The collector then stopped writing the sidecars, which made up 47% of that
-  session's archive; the transport journal is now the only raw radio record, and
-  older sessions keep their sidecars. Journals in the
-  session directory are included in the finalized archive. See the
-  [specification](storage-layout-spec.md) and
-  [report](reports/storage-layout-migration-2026-11-13.md).
+- **Session format 3 (30 November 2026):** `session.log.jsonl` is the only
+  source of trial, phase and decision state. A paused folder can be resumed or
+  sealed. A folder and its matching archive share one identity. Rust converts
+  whole journals to `frames.parquet` and verifies reusable tables under a lock.
+  Python reads attempts and phases from the log and joins packets by capture
+  time. External schema-2 reviews live at `data/annotations/<id>/review.json`.
+  Review amendments change the analysis identity and reuse frame tables.
+  The migration matched 521 attempts and 2,080 per-receiver packet tables across
+  four non-empty archives. DVC tracks the new archives and preserved originals.
+  See [format](dataset-format.md), [storage](storage-layout-spec.md) and the
+  [migration and hardware check](reports/sessions-rewrite-2026-11-30.md).
 - **Rust-owned live path (12 November 2026):** one Rust transport session
   (`radio_transport::session`) runs gateway startup, relay recovery,
   journal-before-ACK acceptance, capture mapping, availability bins,
   duplicate-capture removal and restarts for the viewer, collector and detector.
-  Python apps receive accepted records and health through `NativeAcquisition`
+  Since 30 November 2026 the session waits for an unplugged gateway and retries
+  every radio failure instead of stopping; this is tested offline only
+  ([recovery](automatic-radio-recovery.md)). Python apps receive accepted records and health through `NativeAcquisition`
   and only display and run the collection workflow; the viewer's own CSV
   recorder was removed, and the collector no longer writes CSV sidecars (see
   the storage entry above). The Python acquisition modules, Python detector, USB transmitter
@@ -248,34 +226,18 @@ on their hardware and data, and are not reproduced here.
   [calibration report](reports/live-calibration-2026-11-24.md)
   and the [detector guide](live-fall-detection.md).
 
-- **Desktop commands (26 November 2026):** three commands. `csi-live` merges
-  the former `csi-viewer` and `fall-detect`: with no model selected it shows
-  the CSI dashboard through `LiveRadio`; selecting models hands the gateway to
-  the native detector, one engine at a time because the port is opened
-  exclusively. `csi-sessions` merges `fall-collection` and
-  `fall-session-inspector`: the session browser records new sessions and
-  resumes unfinished folders in-process, then reselects the new archive.
-  `csi-radio` matches connected boards to the inventory and guides
-  provisioning (`status`, `check`, `provision`, `pair`, `transmitter`). The
-  merged flows are tested offline with scripted acquisition and detection; they
-  have not run on radio hardware yet. See [live applications](live-applications.md).
-- **Protocol revisions while recording (26 November 2026):** between trials
-  the operator can reorder, remove, duplicate and relabel (title, instruction,
-  timing) the trials not yet recorded. Each revision is saved as
-  `protocol_revisions/<NNN>.json` and listed in `session.json`;
-  `protocol.json` and `protocol_hash` stay the starting protocol, so reviews
-  remain bound. Readers use the last revision for planned trials. Edited
-  scenarios with recorded trials fork to `<id>__rev<n>`. The editor also adds
-  scenarios from any protocol file or defined by hand, and saves an edited
-  queue as a new protocol file with `derived_from` provenance. Tested offline,
-  including resume and archiving; not yet used in a hardware session. See the
-  [dataset format](dataset-format.md#protocol-revisions-made-while-recording).
-- **Collection:** the desktop collector (`csi-sessions`) supports protocol-driven trials,
-  continuous activity segments, session resume, synchronized video, and
-  automatic radio recovery (performed by the native session). Accepted recordings are finalized before an attempt
-  is accepted. See the [collector guide](../src/fall_detection/collection/README.md),
-  [recovery notes](automatic-radio-recovery.md), and
-  [video guide](video-recording.md).
+- **Desktop commands:** `csi-live` shows the CSI dashboard or passes the gateway
+  to the native detector. `csi-sessions` provides the library, recording console,
+  performer screen and review. `csi-radio` checks and provisions boards. The
+  new collector runs guided or continuous sessions and edits unlocked trials
+  with permanent trial IDs and versioned revisions. Its optional camera writes
+  indexed Matroska segments in a separate process. The review timeline supports
+  separate movement onset/end annotations. Cues and operator confirmation are
+  distinct events and do not measure onset. A short four-receiver capture with
+  the integrated camera passed on 30 November. Sustained camera operation and
+  the phone camera with an active producer remain unverified in this rewrite.
+  See the [collector guide](../src/fall_detection/recording/README.md),
+  [live applications](live-applications.md) and [video guide](video-recording.md).
 - **Radio:** Retired live BLE and UDP experiment acquisition code has been
   removed, along with historical BLE decoding tools. Gateway envelopes and
   CSI1 v3 records are decoded by Rust; the host accepts gateway policy
@@ -288,13 +250,6 @@ on their hardware and data, and are not reproduced here.
   C5 receivers send scheduled ESP-NOW batches to a C6 USB gateway; hardware
   qualification evidence and limitations are in the
   [gateway guide](espnow-gateway.md) and [dated reports](reports/README.md).
-- **Storage:** closed sessions use verified ZIP64 archives. The collector
-  finalizes version-3 archives (raw journals and manifests) into
-  `data/raw/sessions/`; readers go through `fall_detection._radio_native`.
-  Version-1 and version-2 originals are retained unchanged in `data/old_raw/`
-  and are no longer read by Python. See the [dataset format](dataset-format.md)
-  and [storage layout specification](storage-layout-spec.md) for integrity
-  checks, resume behavior, and durability limits.
 - **Analysis:** shared code owns verified session reads, alignment primitives,
   native signal operations, memory-mapped storage, export validation, and
   leakage-safe training inputs. `notebooks/latest/02_preprocess.ipynb` owns
@@ -489,20 +444,15 @@ modules in live application code.
 
 | Package | Role | May import |
 | --- | --- | --- |
-| `protocol/` | planned trials and scenarios (model, loader), revisions of the remaining queue | none |
+| `protocol/` | planned trials and scenarios (model and loader) | none |
 | `radio/` | settings, profiles, live delivery, records, buffers, provisioning and the `csi-radio` command (`cli.py`), Rust-backed `phase.py` | none |
-| `session/` | session manifests, directory/archive reader, schema version | `protocol` |
-| `collection/` | collection controller, capture, resume, video | `protocol`, `radio`, `session` |
-| `analysis/` | `session_frames.py` plus `preprocessing/` (shared amplitude), `sequence/` (our approach), `baselines/`, `diagnostics/` | `protocol`, `radio`, `session` |
-| `apps/` | `live/` (`csi-live`), `sessions/` (`csi-sessions`: `collector/` and `inspector/`), and `common/` shared Qt code | all of the above |
+| `recording/` | session log, collection engine, plan, reader, review, adapters and archive lifecycle | `protocol`, `radio` |
+| `analysis/` | `session_frames.py` plus `preprocessing/` (shared amplitude), `sequence/` (our approach), `baselines/`, `diagnostics/` | `protocol`, `radio`, `recording` |
+| `apps/` | `live/` (`csi-live`), `sessions/` (`csi-sessions`: library, console and review), and `common/` shared Qt code | all of the above |
 
-The inspector backend (frame loading, review, export, video) lives in
-`apps/sessions/inspector/` beside its `ui/` package, where the main window is
-split into concern mixins (`ui/window_*.py`). `analysis/` keeps its
-private helpers (`_io`, `_cache_keys`, `_frames`) at the top level, and no
-package `__init__.py` re-exports names; import from the defining module
-(`tests/test_architecture.py` enforces this; only the root package sets
-`__version__`).
+The Qt review loader lives in `apps/sessions/review/`. The core reader and
+analysis apply the same replay and review rules. Import from the module that
+implements an API. Package `__init__.py` files do not re-export names.
 Core dependencies exclude pandas and zstandard, which come with the `analysis`
 extra. The grant-timing model is a tool (`tools/radio/grant_timing.py`), not a
 package module.

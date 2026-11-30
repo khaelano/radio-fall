@@ -6,8 +6,10 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-/// Seconds of finalized bins retained for live display.
-pub const HISTORY_SECONDS: u64 = 10;
+/// Seconds of finalized bins retained: live displays show the last ten, and
+/// the collector measures each attempt's receiver coverage (attempts last up
+/// to about 20 s) after it ends.
+pub const HISTORY_SECONDS: u64 = 60;
 const ARRIVAL_CAPACITY: usize = 2048;
 const RECEIPT_CAPACITY: usize = 2048;
 const FINALIZED_MEMORY: usize = 4096;
@@ -180,7 +182,7 @@ impl Grid {
     /// Copy recent finalized and pending counts without advancing acquisition.
     pub fn snapshot(&self, now_ns: u64, seconds: f64) -> Result<Snapshot, String> {
         if !(seconds > 0.0 && seconds <= HISTORY_SECONDS as f64) {
-            return Err("availability window must be between zero and ten seconds".into());
+            return Err("availability window must be between zero and sixty seconds".into());
         }
         let last = self.index(now_ns);
         let first = (now_ns as i128 - self.start_ns as i128 - (seconds * 1e9).round() as i128)
@@ -370,7 +372,7 @@ mod tests {
         assert_eq!(snapshot.packet_counts[0].first(), Some(&None));
         assert_eq!(snapshot.packet_counts[0].last(), Some(&Some(1)));
         assert_eq!(snapshot.packet_counts[1].last(), Some(&Some(0)));
-        assert!(grid.snapshot(0, 11.0).is_err());
+        assert!(grid.snapshot(0, 61.0).is_err());
     }
 
     #[test]

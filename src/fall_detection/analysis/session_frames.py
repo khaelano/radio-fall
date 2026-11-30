@@ -1,18 +1,18 @@
 """Analysis view of a session, built from the typed frame tables.
 
-The Rust storage crate converts raw journals into ``frames.parquet``. This
-module adds the analysis-level context on top of those tables: attempt and phase
-annotations with review decisions, and per-recording packet tables with the
-columns that preprocessing expects. Nothing here parses CSV text.
+The Rust storage crate converts every journal frame into ``frames.parquet``.
+This module adds the analysis-level context: attempts and phases replayed from
+the session log by :mod:`fall_detection.recording`, review decisions, and
+per-recording packet tables with the columns that preprocessing expects.
 
-The attempt window rule, the capture-time sort, the single-epoch check, and the
-``is_sensing`` definition follow the loader that this module replaces.
+An attempt's packets are the frames with ``start <= capture_time_ns < end``,
+sorted by capture time; the single-epoch check and the ``is_sensing``
+definition follow the loader that this module replaced.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,12 +23,10 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from .._radio_native import (
-    FrameStore,
-    storage_open_source,
-)
-from ..session.models import SessionBundle, load_session
-from ..session.source import SessionSource
+from .._radio_native import FrameStore
+from ..recording.layout import DataPaths
+from ..recording.reader import RecordedSession, open_recorded
+from ..recording.review import ReviewDocument, ReviewStore, effective_attempts
 
 ANALYSIS_SCHEMA_VERSION = 1
 """Version of the attempt, phase, and packet semantics defined in this module."""
@@ -163,106 +161,88 @@ PACKET_TYPES: dict[str, pa.DataType] = {
 """Canonical Arrow type of every packet column, so empty recordings agree."""
 
 
-def _attempt_table(
-    session: SessionBundle,
-    frames: FrameStore,
-    indices: dict[tuple[int, int], int],
-    opened: dict[str, Any],
-) -> pd.DataFrame:
-    """Join recorded attempts with the effective review decisions.
+def _receivers_seen(
+    frames: FrameStore, windows: dict[str, tuple[int, int | None]]
+) -> dict[str, list[str]]:
+    """Receivers with at least one frame captured inside each attempt window."""
+    table = pa.table(frames.frames(columns=["receiver_id", "capture_time_ns"]))
+    receivers = table.column("receiver_id").to_numpy(zero_copy_only=False)
+    capture = table.column("capture_time_ns").to_numpy(zero_copy_only=False)
+    known = ~pd.isna(capture)
+    seen: dict[str, list[str]] = {key: [] for key in windows}
+    for receiver in sorted(set(receivers[known].tolist())):
+        times = np.sort(capture[known & (receivers == receiver)].astype(np.int64))
+        for key, (start, end) in windows.items():
+            low = np.searchsorted(times, start, side="left")
+            high = (
+                len(times) if end is None else np.searchsorted(times, end, side="left")
+            )
+            if high > low:
+                seen[key].append(receiver)
+    return seen
 
-    Label, inclusion, quality and revision come from the shared storage library
-    (``opened``), so every consumer applies a review the same way.
-    """
-    effective = {item["attempt_key"]: item for item in opened["attempts"]}
-    metadata = opened["review"]["metadata"] if opened["review"] else {}
-    trials = {trial.ordinal: trial for trial in session.trials}
+
+def _attempt_table(
+    recorded: RecordedSession,
+    review: ReviewDocument,
+    receivers: dict[str, list[str]],
+) -> pd.DataFrame:
+    """One row per attempt with the review applied, in trial and attempt order."""
+    participant = review.metadata.get(
+        "participant_id", recorded.created.get("participant_id")
+    )
     rows = []
-    for attempt in session.attempts:
-        decision = effective.get(attempt.key)
-        if decision is None:
-            # A crash between creating the attempt directory and publishing its
-            # metadata leaves a directory the storage library does not list.
-            continue
-        trial = trials.get(attempt.trial_ordinal)
-        attributes = trial.attributes if trial else {}
-        index = indices.get((attempt.trial_ordinal, attempt.attempt_number))
-        receivers: list[str] = []
-        if index is not None:
-            seen = pa.table(frames.attempt_frames(index, columns=["receiver_id"]))
-            receivers = sorted(set(seen.column("receiver_id").to_pylist()))
+    attempts = sorted(recorded.attempts, key=lambda a: (a.trial, a.number))
+    for item in effective_attempts(attempts, review):
+        attempt = item.attempt
+        attributes = attempt.scenario.attributes
         rows.append(
             {
-                "session_id": session.session_id,
-                "participant_id": metadata.get(
-                    "participant_id", session.manifest.get("participant_id")
-                ),
+                "session_id": recorded.session_id,
+                "participant_id": participant,
                 "attempt_key": attempt.key,
-                "attempt_id": f"{attempt.trial_ordinal:03d}/{attempt.attempt_number:02d}",
-                "trial_ordinal": attempt.trial_ordinal,
-                "attempt": attempt.attempt_number,
+                "attempt_id": f"{attempt.trial:03d}/{attempt.number:02d}",
+                "trial_ordinal": attempt.trial,
+                "attempt": attempt.number,
                 "repetition": attempt.repetition,
-                "scenario_id": attempt.scenario_id,
-                "activity_label": decision["activity_label"],
-                "original_activity_label": decision["original_activity_label"],
+                "scenario_id": attempt.scenario.id,
+                "activity_label": item.label,
+                "original_activity_label": item.recorded_label,
                 "status": attempt.status,
-                "inclusion": decision["inclusion"],
-                "quality": decision["quality"],
-                "review_revision": decision["review_revision"],
+                "inclusion": item.inclusion,
+                "quality": item.quality,
+                "review_revision": item.review_revision,
                 "start_direction": attributes.get("start_direction"),
                 "end_direction": attributes.get("end_direction"),
-                "started_monotonic_ns": attempt.metadata.get("started_monotonic_ns"),
-                "ended_monotonic_ns": attempt.metadata.get("ended_monotonic_ns"),
-                "receiver_ids": receivers,
+                "started_monotonic_ns": attempt.started_ns,
+                "ended_monotonic_ns": attempt.ended_ns,
+                "receiver_ids": receivers.get(attempt.key, []),
             }
         )
     return pd.DataFrame(rows, columns=_ATTEMPT_COLUMNS)
 
 
-def _phase_table(session: SessionBundle, attempts: pd.DataFrame) -> pd.DataFrame:
-    transitions: dict[tuple[int, int], list[dict]] = {}
-    source = SessionSource(session.path)
-    if source.exists("events.jsonl"):
-        for line in source.read_text("events.jsonl").splitlines():
-            event = json.loads(line)
-            if event.get("kind") == "phase_changed":
-                key = (int(event["trial_ordinal"]), int(event["attempt"]))
-                transitions.setdefault(key, []).append(event)
+def _phase_table(recorded: RecordedSession, attempts: pd.DataFrame) -> pd.DataFrame:
+    """Collection-cue phase intervals ``[start_ns, end_ns)`` of every attempt."""
+    records = {attempt.key: attempt for attempt in recorded.attempts}
     rows = []
-    for attempt in attempts.to_dict("records"):
-        events = sorted(
-            transitions.get((attempt["trial_ordinal"], attempt["attempt"]), []),
-            key=lambda event: event["monotonic_ns"],
-        )
-        states = [event["state"] for event in events]
-        ranks = [
-            list(PHASE_NAMES).index(state) if state in PHASE_NAMES else -1
-            for state in states
-        ]
-        if ranks and (ranks[0] != 0 or ranks != sorted(set(ranks))):
-            raise ValueError(
-                f"Invalid collection phase sequence: {attempt['attempt_key']}"
-            )
-        for index, event in enumerate(events):
-            start = int(event["monotonic_ns"])
+    for row in attempts.to_dict("records"):
+        attempt = records[row["attempt_key"]]
+        for index, (name, start) in enumerate(attempt.phases):
             stop = (
-                int(events[index + 1]["monotonic_ns"])
-                if index + 1 < len(events)
-                else attempt["ended_monotonic_ns"]
+                attempt.phases[index + 1][1]
+                if index + 1 < len(attempt.phases)
+                else attempt.ended_ns
             )
-            if pd.isna(stop) or pd.isna(attempt["started_monotonic_ns"]):
-                raise ValueError(f"Unbounded phase: {attempt['attempt_key']}")
-            if (
-                start < attempt["started_monotonic_ns"]
-                or stop < start
-                or stop > attempt["ended_monotonic_ns"]
-            ):
-                raise ValueError(f"Invalid phase bounds: {attempt['attempt_key']}")
+            if stop is None:
+                raise ValueError(f"Unbounded phase: {attempt.key}")
+            if start < attempt.started_ns or stop < start:
+                raise ValueError(f"Invalid phase bounds: {attempt.key}")
             rows.append(
                 {
                     **{
-                        name: attempt[name]
-                        for name in (
+                        name_: row[name_]
+                        for name_ in (
                             "session_id",
                             "attempt_key",
                             "trial_ordinal",
@@ -271,9 +251,9 @@ def _phase_table(session: SessionBundle, attempts: pd.DataFrame) -> pd.DataFrame
                             "review_revision",
                         )
                     },
-                    "phase": PHASE_NAMES[event["state"]],
-                    "collection_phase": event["state"],
-                    "start_ns": start,
+                    "phase": PHASE_NAMES[name],
+                    "collection_phase": name,
+                    "start_ns": int(start),
                     "end_ns": int(stop),
                     "annotation_source": ANNOTATION_SOURCE,
                 }
@@ -332,7 +312,28 @@ class AnalysisSession:
     frames: FrameStore
     transmitter_mac: str
     nominal_rate_hz: float
-    attempt_indices: dict[str, int]
+    windows: dict[str, tuple[int, int | None]]
+
+    def attempt_frames(
+        self,
+        attempt_key: str,
+        receiver_id: str | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> pa.Table:
+        """Raw frames captured inside one attempt window, in journal order.
+
+        Raises:
+            KeyError: If the attempt is unknown.
+        """
+        start, end = self.windows[attempt_key]
+        return pa.table(
+            self.frames.frames(
+                receiver_id=receiver_id,
+                capture_start_ns=start,
+                capture_end_ns=end,
+                columns=None if columns is None else list(columns),
+            )
+        )
 
     def packets(
         self,
@@ -366,11 +367,7 @@ class AnalysisSession:
         if self.nominal_rate_hz <= 0:
             raise ValueError("A positive nominal sampling rate is required")
         attempt = row.iloc[0].to_dict()
-        table = pa.table(
-            self.frames.attempt_frames(
-                self.attempt_indices[attempt_key], receiver_id=receiver_id
-            )
-        )
+        table = self.attempt_frames(attempt_key, receiver_id)
         if table.num_rows == 0:
             names = list(columns) if columns is not None else list(PACKET_TYPES)
             unknown = [name for name in names if name not in PACKET_TYPES]
@@ -688,15 +685,16 @@ def _constant(value: Any, count: int, name: str) -> pa.Array:
     return pa.array([value] * count)
 
 
-def _identity(frames: FrameStore, bundle: SessionBundle, opened: dict[str, Any]) -> str:
+def _identity(
+    frames: FrameStore, recorded: RecordedSession, review: ReviewDocument
+) -> str:
     digest = hashlib.sha256()
     digest.update(frames.source_fingerprint.encode())
     digest.update(str(frames.manifest.get("converter_version")).encode())
     digest.update(str(frames.manifest.get("frame_scope")).encode())
-    digest.update(bundle.protocol_hash.encode())
+    digest.update(recorded.log_sha256.encode())
     digest.update(str(ANALYSIS_SCHEMA_VERSION).encode())
-    review = opened["review"]
-    digest.update((review["content_sha256"] if review else "").encode())
+    digest.update(review.content_sha256.encode())
     return digest.hexdigest()
 
 
@@ -711,13 +709,12 @@ def load_analysis_session(
     """Open a session for analysis, converting its journals when needed.
 
     Args:
-        source: Raw session archive or directory with journals.
+        source: Session archive or folder (format 3).
         frames_dir: Directory for the converted tables; it must be outside the
             raw data tree.
         annotations_dir: Directory of reviews, one folder per session id. By
             default ``data/annotations`` beside a source in
-            ``data/raw/sessions``; any other source uses only a review stored
-            inside it.
+            ``data/raw/sessions``; any other source is read without a review.
         rebuild: Convert again even when the tables are current.
         progress: Optional callback receiving status messages.
 
@@ -725,47 +722,53 @@ def load_analysis_session(
         The annotated analysis session.
 
     Raises:
-        ValueError: If ``frames_dir`` is inside raw data, the session is still
-            active, or its manifests are inconsistent.
+        ValueError: If ``frames_dir`` is inside raw data or the session is being
+            recorded.
     """
     source, frames_dir = Path(source).resolve(), Path(frames_dir).resolve()
-    raw_root = source.parent.parent if source.parent.name == "sessions" else source
+    raw_root = (
+        source.parent.parent
+        if source.parent.name == "sessions" and source.parent.parent.name == "raw"
+        else source
+    )
     if frames_dir.is_relative_to(raw_root):
         raise ValueError("Place derived tables outside raw session data")
-    # Without an explicit directory the library implies data/annotations beside
-    # a source in data/raw/sessions.
-    opened = storage_open_source(
-        str(source), None if annotations_dir is None else str(annotations_dir)
+    recorded = open_recorded(source)
+    if recorded.recording:
+        raise ValueError("Analysis requires a session that is not being recorded")
+    if annotations_dir is None and source.parent.name == "sessions":
+        annotations_dir = DataPaths(source.parent).annotations
+    review = (
+        ReviewStore(Path(annotations_dir), recorded.session_id).load()
+        if annotations_dir is not None
+        else ReviewDocument(recorded.session_id)
     )
     frames = FrameStore.ensure(str(source), str(frames_dir), rebuild, progress)
-    bundle = load_session(source)
-    if bundle.active:
-        raise ValueError("Analysis requires a closed session")
-    window_index = {
-        (int(row["trial_ordinal"]), int(row["attempt"])): index
-        for index, row in enumerate(pa.table(frames.attempts()).to_pylist())
+    windows = {
+        attempt.key: (attempt.started_ns, attempt.ended_ns)
+        for attempt in recorded.attempts
     }
-    attempts = _attempt_table(bundle, frames, window_index, opened)
-    phases = _phase_table(bundle, attempts)
-    environment = bundle.manifest.get("environment", {})
-    transmitter = (
-        environment.get("radio_inventory", {})
-        .get("transmitter", {})
-        .get("mac", "")
-        .lower()
+    attempts = _attempt_table(recorded, review, _receivers_seen(frames, windows))
+    phases = _phase_table(recorded, attempts)
+    review_summary = (
+        {
+            "revision": review.revision,
+            "updated_at_utc": review.updated_at_utc,
+            "content_sha256": review.content_sha256,
+            "metadata": dict(review.metadata),
+        }
+        if review.revision
+        else None
     )
-    rate = environment.get("nominal_rate_hz") or environment.get(
-        "radio_profile", {}
-    ).get("nominal_rate_hz")
     manifest = {
         "schema_version": ANALYSIS_SCHEMA_VERSION,
-        "session_id": bundle.session_id,
+        "session_id": recorded.session_id,
         "source_directory": str(source),
-        "source_fingerprint": _identity(frames, bundle, opened),
+        "source_fingerprint": _identity(frames, recorded, review),
         "frames_fingerprint": frames.source_fingerprint,
-        "review": opened["review"],
-        "protocol_hash": bundle.protocol_hash,
-        "source_manifest": bundle.manifest,
+        "review": review_summary,
+        "protocol_hash": recorded.created.get("protocol", {}).get("source_hash"),
+        "source_manifest": dict(recorded.created),
         "packet_count": int(frames.manifest["frames"]),
         "recording_count": int(sum(len(r) for r in attempts["receiver_ids"])),
         "phase_names": PHASE_NAMES,
@@ -773,18 +776,13 @@ def load_analysis_session(
         "annotation_source": ANNOTATION_SOURCE,
         "csi_layout": "raw slots; I=real, Q=imaginary; no aggregation",
     }
-    keys = {
-        row.attempt_key: window_index[(row.trial_ordinal, row.attempt)]
-        for row in attempts.itertuples(index=False)
-        if (row.trial_ordinal, row.attempt) in window_index
-    }
     return AnalysisSession(
         frames_dir,
         manifest,
         attempts,
         phases,
         frames,
-        transmitter,
-        float(rate) if rate else 0.0,
-        keys,
+        recorded.transmitter_mac,
+        recorded.nominal_rate_hz,
+        windows,
     )

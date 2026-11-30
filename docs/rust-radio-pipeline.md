@@ -55,8 +55,10 @@ The detector feed and `NativeAcquisition` both use it.
 
 Gateway status must arrive within 2.5 s, and clock and authoritative round
 evidence must stay fresh within 2.5 s; otherwise the run fails. A failed run
-journals `run_interrupted`; recoverable failures start a fresh run after a
-linear backoff (see [automatic radio recovery](automatic-radio-recovery.md)).
+journals `run_interrupted`; every failure starts a fresh run after a linear
+backoff, or after 30 s for failures that recur until hardware, firmware or
+storage changes. While the gateway USB node is missing, the session waits for
+it without starting runs (see [automatic radio recovery](automatic-radio-recovery.md)).
 Python never runs on the session thread, so GIL or GUI stalls delay only record
 delivery and display. The ACK certifies the native envelope journal, not the
 later CSV write.
@@ -104,8 +106,8 @@ cargo test --release --manifest-path src/native/radio_core/Cargo.toml -p radio-s
 
 `tests/radio/test_native_session.py` runs the session against a fake gateway on
 a pseudo-terminal, covering startup, journal-before-ACK, rounds, availability,
-duplicate removal, restart after lost gateway status and a fatal identity
-mismatch. Other tests cover nested corruption, truncation, sequence wrap,
+duplicate removal, restart after lost gateway status, waiting for an unplugged
+gateway node and retrying a persistent identity mismatch. Other tests cover nested corruption, truncation, sequence wrap,
 framing across every split, layout and calibration parity, blocked storage
 ownership and ENOSPC propagation. The exhaustive native numeric test compares
 all 65,536 signed I/Q pairs against scalar arithmetic. None of these tests

@@ -19,7 +19,7 @@ from inspector_sessions import (
     default_frames,
     write_journal,
 )
-from journal_builder import mac_text
+from journal_builder import mac_text, to_format3
 
 
 def write_json(path: Path, value: object) -> None:
@@ -35,6 +35,8 @@ def session_factory(tmp_path: Path):
         status: str = "complete",
         attempts: tuple[tuple[int, int, str], ...] = (),
         frames: Sequence[FrameSpec] | None = None,
+        environment: dict | None = None,
+        events: Sequence[dict] | None = None,
     ) -> Path:
         # ``<data>/raw/sessions/<name>`` keeps derived frame tables in tmp_path.
         root = tmp_path / "raw" / "sessions" / name
@@ -80,7 +82,10 @@ def session_factory(tmp_path: Path):
                 "started_at_utc": "2026-01-01T00:00:00+00:00",
                 "status": status,
                 "environment": {
-                    "receiver_ids": {mac_text(mac): rx for rx, mac in RECEIVERS.items()}
+                    "receiver_ids": {
+                        mac_text(mac): rx for rx, mac in RECEIVERS.items()
+                    },
+                    **(environment or {}),
                 },
             },
         )
@@ -114,6 +119,10 @@ def session_factory(tmp_path: Path):
             )
         if attempts:
             write_journal(root, default_frames(attempts) if frames is None else frames)
-        return root
+        if events:
+            (root / "events.jsonl").write_text(
+                "".join(json.dumps(event) + "\n" for event in events)
+            )
+        return to_format3(root)
 
     return create

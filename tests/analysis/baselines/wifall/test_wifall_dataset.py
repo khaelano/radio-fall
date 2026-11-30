@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+from journal_builder import edit_environment
 from recorded_sources import four_receiver_source
 
 from fall_detection.analysis.baselines.wifall.dataset import (
@@ -18,7 +19,7 @@ def test_load_windows_reads_native_journals_and_separates_cues(
     session_factory, monkeypatch, tmp_path
 ):
     source = four_receiver_source(session_factory, monkeypatch)
-    original = (source / "session.json").read_bytes()
+    original = (source / "session.log.jsonl").read_bytes()
     dataset = load_windows(
         [source],
         root=tmp_path,
@@ -35,7 +36,7 @@ def test_load_windows_reads_native_journals_and_separates_cues(
     assert dataset.resting_groups[0] == dataset.groups[0]
     assert dataset.provenance["center_frequency_hz"] == 5.22e9
     assert dataset.provenance["coordinates"]["subcarriers"] == list(WIFALL_SUBCARRIERS)
-    assert (source / "session.json").read_bytes() == original
+    assert (source / "session.log.jsonl").read_bytes() == original
 
 
 def test_load_windows_drops_failing_receivers_per_window(
@@ -70,10 +71,7 @@ def test_load_windows_counts_unknown_labels_without_guessing(
 
 def test_load_windows_rejects_unrecorded_rate(session_factory, monkeypatch, tmp_path):
     source = four_receiver_source(session_factory, monkeypatch)
-    manifest_path = source / "session.json"
-    manifest = json.loads(manifest_path.read_text())
-    manifest["environment"]["nominal_rate_hz"] = 100
-    manifest_path.write_text(json.dumps(manifest))
+    edit_environment(source, {"nominal_rate_hz": 100})
     with pytest.raises(ValueError, match="120 Hz"):
         load_windows(
             [source], root=tmp_path, fall_labels=("fall",), non_fall_labels=("walk",)
@@ -82,14 +80,13 @@ def test_load_windows_rejects_unrecorded_rate(session_factory, monkeypatch, tmp_
 
 def test_load_windows_honors_excluded_review(session_factory, monkeypatch, tmp_path):
     source = four_receiver_source(session_factory, monkeypatch)
-    review_path = tmp_path / "data/annotations/session-1/session_review.json"
+    review_path = tmp_path / "data/annotations/session-1/review.json"
     review_path.parent.mkdir(parents=True)
     review_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": 2,
                 "session_id": "session-1",
-                "protocol_hash": "test-hash",
                 "revision": 1,
                 "attempts": {
                     "trials/001_walk/attempt_01": {

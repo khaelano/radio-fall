@@ -74,34 +74,27 @@ them with the person being monitored; see the
 uv run csi-sessions
 ```
 
-1. Press **New session**, fill in the form (protocol, participant ID, which
-   scenario blocks, optional camera) and press **Start recording**.
-2. The collection console opens; the performer's instructions appear
-   full-screen on a second display, if one is connected.
-3. For each trial: press **Start trial**, press **Confirm action** once the
-   performer has done the movement (before the action countdown ends, or the
-   attempt is invalid), then **Accept**, **Retry** or **Skip**.
-4. Between trials, **Edit…** above the queue lets you reorder, remove, add or
-   relabel the trials not yet recorded.
-5. Close the console to finish. The recording is saved to
-   `data/raw/sessions/` and the session list returns with it selected.
-
-To continue an interrupted session, select its folder in the list and press
-**Resume recording**.
+1. Press **New session**, select the protocol and scenario blocks, enter a
+   participant ID, and choose an optional camera.
+2. Use **Performer screen** for a separate display. In the console press
+   **Start trial**, then **Confirm action** after the movement, and **Accept**,
+   **Retry**, or **Skip** when the review appears.
+3. Use **Edit queue** between attempts to adjust the remaining trials.
+4. Close the console to pause. If the plan is complete, the app offers to seal
+   the session as a verified ZIP archive. Choose **Resume** for a paused session.
 
 ### 4. Review a session
 
-In `csi-sessions`, select a session, then an attempt in the table. The
-**Signals** tab plots its CSI (with the video, if one was recorded), and the
-**Attempt review** tab sets its label, inclusion, quality and notes. Press
-**Save review**; reviews go to `data/annotations/` and never change the
-recording. **Export curated bundle…** writes a reviewed copy.
+Choose **Review** in the library and select an attempt. Move the cursor across
+CSI, coverage, RSSI and video on a shared timeline. Review labels, inclusion,
+quality, movement marks and notes autosave to `data/annotations/<id>/review.json`.
 
 ### Without hardware
 
 ```sh
 uv run csi-radio check                 # validate configs/radio.json
 uv run csi-sessions                    # browse and review recorded sessions
+uv run csi-sessions --simulate --sessions-dir /tmp/csi-demo/sessions
 uv run dvc pull data/experiments/detector/native-capture-20261112-c.dvc
 uv run csi-live --backend cpu \
   --replay-capture data/experiments/detector/native-capture-20261112-c
@@ -136,7 +129,7 @@ radio setup and `--gateway-port <path>` for another USB path.
   [gateway build and provisioning](docs/espnow-gateway.md),
   [relay pairing](docs/uart-transmitter-relay.md),
   [firmware notes](src/firmware/radio/README.md).
-- **Recording**: [collection guide](src/fall_detection/collection/README.md),
+- **Recording**: [collection guide](src/fall_detection/recording/README.md),
   [protocols](configs/collection/README.md),
   [video recording](docs/video-recording.md).
 - **Detection**: [live detector guide](docs/live-fall-detection.md).

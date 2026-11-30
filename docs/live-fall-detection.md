@@ -149,10 +149,12 @@ wrote the first run directly into an explicit `--output-dir`.
 A new run, an all-receiver gap of at least one second, or a history overflow
 discards buffered samples and starts a new segment and generation; pending
 windows from the old segment are dropped. Live acquisition uses the shared
-transport session also used by the live view and the collector. After a recoverable
-radio failure it waits `restart_delay_ms` (2 s), increasing linearly up to
+transport session also used by the live view and the collector. After a radio
+failure it waits `restart_delay_ms` (2 s), increasing linearly up to
 30 s while the radio stays unavailable, and configures a fresh run; identity,
-configuration and storage failures stop the detector. See
+firmware and storage failures are retried every 30 s, and an unplugged gateway
+is awaited without starting runs. Health then reports `waiting_for_gateway`.
+Only a configuration that is not 120 Hz stops the radio feed. See
 [automatic radio recovery](automatic-radio-recovery.md). On 18 November, live
 sessions recovered from a gateway USB unplug and from companion relay power
 loss; the first relay recovery had exposed a stale-status replay that stopped

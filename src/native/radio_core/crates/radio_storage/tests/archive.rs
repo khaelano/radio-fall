@@ -1,7 +1,7 @@
 mod support;
 
 use radio_storage::{
-    ArchiveOptions, ConvertOptions, FrameScope, MigrateOptions, archive_manifest, convert_session,
+    ArchiveOptions, ConvertOptions, MigrateOptions, archive_manifest, convert_session,
     extract_archive, extract_session_file, migrate_archive, tables_differences, verify_archive,
     vfs, write_archive,
 };
@@ -90,10 +90,7 @@ fn migration_drops_derived_members_keeps_the_raw_record_and_proves_the_tables() 
     );
 
     // Independent check of the gate: convert both and compare.
-    let options = ConvertOptions {
-        scope: FrameScope::Attempts,
-        ..ConvertOptions::default()
-    };
+    let options = ConvertOptions::default();
     let a = TempDir::new("mig-a");
     let b = TempDir::new("mig-b");
     convert_session(vfs::open(&zip).unwrap().as_ref(), a.path(), &options).unwrap();
@@ -134,24 +131,70 @@ fn verify_detects_tampering_with_a_member() {
 #[test]
 fn tables_differences_reports_changed_rows() {
     let (dir, zip) = old_layout_archive("diff");
-    let options = ConvertOptions {
-        scope: FrameScope::All,
-        ..ConvertOptions::default()
-    };
-    let attempts = ConvertOptions {
-        scope: FrameScope::Attempts,
-        ..ConvertOptions::default()
-    };
     let a = TempDir::new("diff-a");
     let b = TempDir::new("diff-b");
+    let options = ConvertOptions::default();
+    let small = ConvertOptions {
+        row_group_rows: 1,
+        ..ConvertOptions::default()
+    };
     convert_session(vfs::open(&zip).unwrap().as_ref(), a.path(), &options).unwrap();
-    convert_session(vfs::open(&zip).unwrap().as_ref(), b.path(), &attempts).unwrap();
-    let differences = tables_differences(a.path(), b.path()).unwrap();
-    assert!(
-        !differences.is_empty(),
-        "all-frames and attempts-only tables differ"
-    );
+    convert_session(vfs::open(&zip).unwrap().as_ref(), b.path(), &small).unwrap();
+    assert!(tables_differences(a.path(), b.path()).unwrap().is_empty());
+    let other = TempDir::new("diff-c");
+    let spec = Run {
+        run: 0xd1,
+        era: Era::Python,
+        start_ns: 9_000_000,
+        batches: 2,
+        width: 490,
+        receivers: vec![RX1, RX2],
+    };
+    write_session_files(other.path(), 0, i64::MAX);
+    write_run(other.path(), &spec);
+    let c = TempDir::new("diff-d");
+    convert_session(
+        vfs::open(other.path()).unwrap().as_ref(),
+        c.path(),
+        &options,
+    )
+    .unwrap();
+    assert!(!tables_differences(a.path(), c.path()).unwrap().is_empty());
     drop(dir);
+}
+
+#[test]
+fn overrides_replace_and_drop_members_without_touching_journals() {
+    let source = session_directory("override", true);
+    let target = TempDir::new("override-out");
+    let archive = target.path().join("s.zip");
+    let mut overrides = std::collections::BTreeMap::new();
+    overrides.insert("notes.txt".to_string(), Some(b"hello".to_vec()));
+    overrides.insert(
+        "trials/001_activity/attempt_01/attempt.json".to_string(),
+        None,
+    );
+    radio_storage::write_archive_with(
+        source.path(),
+        &archive,
+        &ArchiveOptions::default(),
+        &overrides,
+    )
+    .unwrap();
+    let files = vfs::open(&archive).unwrap().files().to_vec();
+    assert!(files.contains(&"original/notes.txt".to_string()));
+    assert!(!files.iter().any(|f| f.ends_with("attempt.json")));
+    assert!(verify_archive(&archive).unwrap().is_empty());
+    let bad = std::collections::BTreeMap::from([("../x".to_string(), None)]);
+    assert!(
+        radio_storage::write_archive_with(
+            source.path(),
+            &target.path().join("b.zip"),
+            &ArchiveOptions::default(),
+            &bad
+        )
+        .is_err()
+    );
 }
 
 fn session_directory(label: &str, journal: bool) -> TempDir {

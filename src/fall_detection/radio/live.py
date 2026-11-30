@@ -234,11 +234,18 @@ class LiveRadio:
     def _deliver(self) -> None:
         last_health = 0.0
         while not self._stop.is_set():
-            delivered = self._drain(limit=4096)
-            now = time.monotonic()
-            if now - last_health >= HEALTH_INTERVAL_S:
-                self._refresh_health()
-                last_health = now
+            try:
+                delivered = self._drain(limit=4096)
+                now = time.monotonic()
+                if now - last_health >= HEALTH_INTERVAL_S:
+                    self._refresh_health()
+                    last_health = now
+            except Exception as exc:  # noqa: BLE001 — a dead thread would freeze the app
+                # The Rust journal already holds every accepted record; keep
+                # delivering so acquisition does not overflow its queue.
+                self._report(f"record delivery error: {exc}", False)
+                self._stop.wait(HEALTH_INTERVAL_S)
+                continue
             if not delivered:
                 self._stop.wait(POLL_IDLE_S)
 
@@ -316,12 +323,18 @@ class LiveRadio:
                 else "Starting radio",
                 False,
             )
-        elif state in {"restarting", "failed"}:
-            reason = session.get("error") or "unknown radio failure"
+        elif state == "waiting_for_gateway":
             self._report(
-                "Radio interrupted; reconnecting: " + reason
-                if state == "restarting"
-                else "Radio stopped: " + reason,
+                "Gateway USB not connected; sensing starts when it is plugged in",
+                False,
+            )
+        elif state == "restarting":
+            reason = session.get("error") or "unknown radio failure"
+            retry_s = (session.get("retry_in_ms") or 0) / 1000
+            self._report(
+                f"Radio interrupted; retrying in {retry_s:g} s: {reason}"
+                if session.get("persistent")
+                else "Radio interrupted; reconnecting: " + reason,
                 False,
             )
             if self._on_interruption is not None:
@@ -339,14 +352,17 @@ class LiveRadio:
 
     @property
     def failure(self) -> str | None:
-        """Return the current run failure, a fatal stop, or a storage failure."""
+        """Return the current run failure, a fatal stop, or a storage failure.
+
+        An unplugged gateway counts as a failure until a new run starts.
+        """
         health = self.health()
         if self._sink_failure:
             return self._sink_failure
         if health.get("fatal") or health.get("session", {}).get("state") in {
             "restarting",
             "starting_radio",
-            "failed",
+            "waiting_for_gateway",
         }:
             return health.get("failure")
         return None

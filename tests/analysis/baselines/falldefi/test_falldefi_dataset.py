@@ -16,7 +16,7 @@ def test_load_traces_widens_action_cues_and_keeps_countdown_rest(
     session_factory, monkeypatch, tmp_path
 ):
     source = four_receiver_source(session_factory, monkeypatch)
-    original = (source / "session.json").read_bytes()
+    original = (source / "session.log.jsonl").read_bytes()
     dataset = load_traces(
         [source],
         root=tmp_path,
@@ -34,7 +34,7 @@ def test_load_traces_widens_action_cues_and_keeps_countdown_rest(
     row = dataset.metadata[0]
     assert row["kind"] == "cue" and row["duration_seconds"] == 1.5
     assert row["cue_start_ns"] - row["start_ns"] == 250_000_000
-    assert (source / "session.json").read_bytes() == original
+    assert (source / "session.log.jsonl").read_bytes() == original
 
 
 def test_load_traces_selects_receivers_and_cuts_countdown_to_the_epoch(

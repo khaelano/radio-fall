@@ -1,7 +1,5 @@
 """Synthetic four-receiver 120 Hz recordings for the classical baselines."""
 
-import json
-
 import inspector_sessions
 from inspector_sessions import FrameSpec, attempt_origin
 from journal_builder import TX, mac_text
@@ -48,23 +46,17 @@ def four_receiver_source(
         for receiver in receivers
         if receiver not in skip
     ]
-    source = session_factory(attempts=((1, 1, "accepted"),), frames=frames)
-    manifest_path = source / "session.json"
-    manifest = json.loads(manifest_path.read_text())
-    manifest["environment"].update(
-        {
-            "radio_inventory": {"transmitter": {"mac": mac_text(TX)}},
-            "receiver_ids": {mac_text(mac): rx for rx, mac in receivers.items()},
+    environment = {
+        "radio_inventory": {"transmitter": {"mac": mac_text(TX)}},
+        "receiver_ids": {mac_text(mac): rx for rx, mac in receivers.items()},
+        "nominal_rate_hz": 120,
+        "radio_profile": {
+            "band": "5ghz",
+            "bandwidth_mhz": 20,
+            "channel": 44,
             "nominal_rate_hz": 120,
-            "radio_profile": {
-                "band": "5ghz",
-                "bandwidth_mhz": 20,
-                "channel": 44,
-                "nominal_rate_hz": 120,
-            },
-        }
-    )
-    manifest_path.write_text(json.dumps(manifest))
+        },
+    }
     events = [
         {
             "kind": "phase_changed",
@@ -75,7 +67,10 @@ def four_receiver_source(
         }
         for state, offset in cues
     ]
-    (source / "events.jsonl").write_text(
-        "".join(json.dumps(event) + "\n" for event in events)
+    source = session_factory(
+        attempts=((1, 1, "accepted"),),
+        frames=frames,
+        environment=environment,
+        events=events,
     )
     return source

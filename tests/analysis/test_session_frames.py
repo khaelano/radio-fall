@@ -11,7 +11,16 @@ import pytest
 
 pytest.importorskip("pyarrow")
 
-from journal_builder import RX1, RX2, TX, envelope, mac_text, record
+from journal_builder import (
+    RX1,
+    RX2,
+    TX,
+    edit_environment,
+    envelope,
+    mac_text,
+    record,
+    to_format3,
+)
 
 from fall_detection.analysis.diagnostics.phase_signals import phase_signal_from_packets
 from fall_detection.analysis.preprocessing.amplitude_pipeline import (
@@ -163,6 +172,7 @@ def capture(tmp_path):
         "".join(json.dumps(event) + "\n" for event in events)
     )
     _write_journal(root)
+    to_format3(root)
     return root, tmp_path / "derived"
 
 
@@ -260,7 +270,7 @@ def test_unchanged_tables_are_not_converted_again(capture):
     root, destination = capture
     load_analysis_session(root, destination)
     stamp = (destination / "frames.parquet").stat().st_mtime_ns
-    assert load_analysis_session(root, destination).manifest["packet_count"] == 12
+    assert load_analysis_session(root, destination).manifest["packet_count"] == 16
     assert (destination / "frames.parquet").stat().st_mtime_ns == stamp
 
 
@@ -268,21 +278,16 @@ def test_review_changes_refresh_labels_and_fingerprint(capture):
     root, destination = capture
     first = load_analysis_session(root, destination)
     key = first.attempts.iloc[1].attempt_key
-    _json(
-        root / "session_review.json",
-        {
-            "schema_version": 1,
-            "session_id": "test-session",
-            "protocol_hash": "test-hash",
-            "revision": 1,
-            "attempts": {
-                key: {
-                    "activity_label": "corrected",
-                    "inclusion": "exclude",
-                    "quality": "bad",
-                }
-            },
-        },
+    from fall_detection.recording.layout import DataPaths
+    from fall_detection.recording.review import AttemptReview, ReviewStore
+
+    store = ReviewStore.for_session(DataPaths(root.parent), "test-session")
+    document = store.load()
+    store.save(
+        document.with_attempt(
+            key, AttemptReview(label="corrected", inclusion="exclude", quality="bad")
+        ),
+        base_revision=document.revision,
     )
     second = load_analysis_session(root, destination)
     assert second.manifest["source_fingerprint"] != first.manifest["source_fingerprint"]
@@ -298,11 +303,11 @@ def test_review_changes_refresh_labels_and_fingerprint(capture):
 def test_empty_phase_intervals_are_preserved(capture):
     root, destination = capture
     # No capture occurs between +15 and +20; the action interval still exists.
-    path = root / "events.jsonl"
+    path = root / "session.log.jsonl"
     events = [json.loads(line) for line in path.read_text().splitlines()]
     for event in events:
-        if event["state"] == "action":
-            event["monotonic_ns"] += 5
+        if event["type"] == "phase" and event["phase"] == "action":
+            event["at_ns"] += 5
     path.write_text("".join(json.dumps(event) + "\n" for event in events))
     session = load_analysis_session(root, destination)
     assert len(session.phases.loc[session.phases.phase.eq("action")]) == 2
@@ -319,9 +324,10 @@ def test_invalid_input_is_refused(capture, problem):
         journal.write_bytes(bytes(data))
         expected = RuntimeError
     else:
-        path = root / "events.jsonl"
-        with path.open("a") as stream:
-            stream.write(path.read_text().splitlines()[0] + "\n")
+        path = root / "session.log.jsonl"
+        lines = path.read_text().splitlines()
+        lines.insert(4, lines[3])
+        path.write_text("\n".join(lines) + "\n")
         expected = ValueError
     with pytest.raises(expected):
         load_analysis_session(root, destination)
@@ -343,9 +349,7 @@ def test_attempt_spanning_two_transmitter_epochs_is_refused(tmp_path, capture):
 
 def test_requires_transmitter_and_rate(capture):
     root, destination = capture
-    manifest = json.loads((root / "session.json").read_text())
-    del manifest["environment"]["radio_inventory"]
-    _json(root / "session.json", manifest)
+    edit_environment(root, {"radio_inventory": {}})
     session = load_analysis_session(root, destination)
     with pytest.raises(ValueError, match="transmitter MAC"):
         session.packets(session.attempts.iloc[0].attempt_key, "rx-1")
@@ -355,12 +359,14 @@ def test_refuses_raw_destination_and_active_sessions(capture):
     root, destination = capture
     with pytest.raises(ValueError, match="outside raw"):
         load_analysis_session(root, root / "frames")
-    path = root / "session.json"
-    manifest = json.loads(path.read_text())
-    manifest["status"] = "open"
-    _json(path, manifest)
-    with pytest.raises(ValueError, match="closed session"):
-        load_analysis_session(root, destination)
+    from fall_detection.recording.log import LogWriter
+
+    writer = LogWriter.open(root / "session.log.jsonl")
+    try:
+        with pytest.raises(ValueError, match="being recorded"):
+            load_analysis_session(root, destination)
+    finally:
+        writer.close()
 
 
 def test_amplitude_session_exposes_polars_attempts(capture):
@@ -414,7 +420,7 @@ def test_empty_and_populated_recordings_share_a_schema(capture):
     session = load_analysis_session(root, destination)
     key = session.attempts.iloc[0].attempt_key
     populated = session.packets(key, "rx-1")
-    session.attempt_indices[key]  # the attempt exists
+    assert key in session.windows  # the attempt exists
     empty = session.packets(key, "rx-9")  # no such receiver: no frames
     assert empty.num_rows == 0
     assert empty.schema == populated.schema

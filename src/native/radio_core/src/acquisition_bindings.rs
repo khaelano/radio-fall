@@ -114,9 +114,12 @@ impl Sink for QueueSink {
                 state.restarts += 1;
                 state.failure = health["error"].as_str().map(str::to_owned);
             }
-            Some("failed") => {
+            Some("waiting_for_gateway") => {
                 state.failure = health["error"].as_str().map(str::to_owned);
-                state.fatal = true;
+            }
+            // The gateway returned; the earlier failure was its absence.
+            Some("starting_radio") if state.session["state"] == "waiting_for_gateway" => {
+                state.failure = None;
             }
             _ => {}
         }

@@ -6,7 +6,6 @@ import multiprocessing
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -14,10 +13,11 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from ..._radio_native import storage_read as read_session_file
-from ...protocol.loader import protocol_from_mapping
+from ...protocol.model import Trial
 from ...radio import phase as phase_module
-from ...session.schema import protocol_snapshot_name
+from ...recording.layout import DataPaths
+from ...recording.library import scan
+from ...recording.reader import RecordedSession, open_recorded
 from .. import _cache_keys, _frames, session_frames
 from .._frames import as_polars
 from .._io import atomic_bytes
@@ -265,7 +265,7 @@ def analyze_latest_session(
     """Analyze the session with the newest recorded UTC start time.
 
     Args:
-        sessions_dir: Directory containing schema-2 session bundles.
+        sessions_dir: Directory containing format-3 session folders and archives.
         frames_root: Directory outside raw data that receives (or already holds)
             the converted frame tables, one subdirectory per session.
         cache_dir: Optional directory for derived JSON summaries, outside raw data.
@@ -279,22 +279,16 @@ def analyze_latest_session(
         FileNotFoundError: No session manifests exist under ``sessions_dir``.
         ValueError: The selected session is unsupported or lacks required metadata.
     """
-    manifests = list(Path(sessions_dir).glob("*/session.json"))
-    if not manifests:
-        raise FileNotFoundError(f"No session manifests under {sessions_dir}")
-
-    def start_time(path: Path) -> tuple[datetime, str]:
-        value = _read_json(path).get("started_at_utc")
-        if value:
-            parsed = datetime.fromisoformat(value)
-        else:
-            parsed = datetime.strptime(path.parent.name, "%Y%m%dT%H%M%S%fZ")
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=UTC)
-        return parsed.astimezone(UTC), path.parent.name
-
-    latest = max(manifests, key=start_time).parent
-    session = load_analysis_session(latest, Path(frames_root) / latest.name)
+    entries = [
+        entry
+        for entry in scan(DataPaths(Path(sessions_dir)))
+        if entry.form in ("paused", "sealed")
+    ]
+    if not entries:
+        raise FileNotFoundError(f"No readable sessions under {sessions_dir}")
+    chosen = max(entries, key=lambda entry: (entry.created_utc, entry.session_id))
+    latest = chosen.path
+    session = load_analysis_session(latest, Path(frames_root) / chosen.session_id)
     return analyze_session(
         session, cache_dir=cache_dir, refresh=refresh, workers=workers
     )
@@ -339,10 +333,8 @@ def analyze_session(
     cache = Path(cache_dir).resolve() if cache_dir is not None else None
     if cache is not None and cache.is_relative_to(_cache_keys.raw_root_of(session)):
         raise ValueError("Place integrity caches outside raw data")
-    protocol = protocol_from_mapping(
-        json.loads(read_session_file(source, protocol_snapshot_name(manifest)))
-    )
-    trials = {trial.ordinal: trial for trial in protocol.trials}
+    recorded = open_recorded(source)
+    trials, events, attempt_manifests = _timeline_inputs(recorded)
     environment = manifest.get("environment", {})
     transmitter = session.transmitter_mac.strip().lower()
     if not transmitter:
@@ -350,18 +342,9 @@ def analyze_session(
     rate = session.nominal_rate_hz
     if not np.isfinite(rate) or rate <= 0:
         raise ValueError("Session must specify a positive nominal sampling rate")
-    events = [
-        json.loads(line)
-        for line in read_session_file(source, "events.jsonl")
-        .decode("utf-8")
-        .splitlines()
-        if line.strip()
-    ]
     records = []
     for row in as_polars(session.attempts).iter_rows(named=True):
-        attempt = json.loads(
-            read_session_file(source, f"{row['attempt_key']}/attempt.json")
-        )
+        attempt = attempt_manifests[row["attempt_key"]]
         records.append(
             {
                 "key": (int(row["trial_ordinal"]), int(row["attempt"])),
@@ -459,8 +442,8 @@ def analyze_session(
         [
             {
                 "session_id": manifest.get("session_id", source.name),
-                "started_at_utc": manifest.get("started_at_utc"),
-                "session_status": manifest.get("status"),
+                "started_at_utc": recorded.events[0].utc if recorded.events else None,
+                "session_status": "sealed" if recorded.is_archive else "paused",
                 "planned_trials": len(trials),
                 "attempts_recorded": len(records),
                 "nominal_rate_hz": rate,
@@ -500,6 +483,60 @@ def analyze_session(
         phase_attempts,
         pl.DataFrame(packet_rows, schema=_PHASE_PACKET_SCHEMA),
     )
+
+
+def _timeline_inputs(
+    recorded: RecordedSession,
+) -> tuple[dict[int, Trial], list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Planned trials, cue events and per-attempt facts for the phase timeline.
+
+    The timeline reconstruction compares cue events with each attempt's own
+    record; both come from the replayed session log.
+    """
+    state = recorded.state
+    trials = {t.trial: Trial(t.trial, t.repetition, t.scenario) for t in state.plan}
+    events: list[dict[str, Any]] = []
+    manifests: dict[str, dict[str, Any]] = {}
+    for attempt in recorded.attempts:
+        identity = {"trial_ordinal": attempt.trial, "attempt": attempt.number}
+        trials.setdefault(
+            attempt.trial, Trial(attempt.trial, attempt.repetition, attempt.scenario)
+        )
+        for phase, at_ns in attempt.phases:
+            events.append(
+                {
+                    "kind": "phase_changed",
+                    "state": phase,
+                    "monotonic_ns": at_ns,
+                    **identity,
+                }
+            )
+        if attempt.action_confirmed_ns is not None:
+            events.append(
+                {
+                    "kind": "action_confirmed",
+                    "monotonic_ns": attempt.action_confirmed_ns,
+                    **identity,
+                }
+            )
+        if attempt.decision in ("accepted", "skipped") and attempt.ended_ns is not None:
+            events.append(
+                {
+                    "kind": "trial_resolved",
+                    "disposition": attempt.decision,
+                    "monotonic_ns": attempt.ended_ns,
+                    **identity,
+                }
+            )
+        manifests[attempt.key] = {
+            "started_monotonic_ns": attempt.started_ns,
+            "ended_monotonic_ns": attempt.ended_ns,
+            "action_confirmed": attempt.action_confirmed_ns is not None,
+            "action_confirmed_monotonic_ns": attempt.action_confirmed_ns,
+            "status": attempt.status,
+            "reference_truth_label": attempt.extra.get("reference_truth_label"),
+        }
+    return trials, events, manifests
 
 
 def _read_json(path: Path) -> dict[str, Any]:

@@ -193,7 +193,7 @@ def test_analyze_session_cache_hits_and_invalidates_changed_frame_tables(
     assert not calls
     assert cached.overview[0, "cached_receiver_recordings"] == 2
     assert_frame_equal(initial.receiver_attempts, cached.receiver_attempts)
-    for name in ("frames.parquet", "attempts.parquet", "phases.parquet"):
+    for name in ("frames.parquet",):
         path = session.path / name
         stat = path.stat()
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
@@ -209,9 +209,12 @@ def test_analyze_session_cache_reconstructs_changed_events(session, tmp_path):
     cache = tmp_path / "cache"
     analyze_session(session, cache_dir=cache)
     root = _root(session)
-    events = [dict(event) for event in _EVENTS]
-    events[2]["monotonic_ns"] = 2_200_000_000
-    (root / "events.jsonl").write_text("\n".join(map(json.dumps, events)))
+    path = root / "session.log.jsonl"
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    for event in events:
+        if event["type"] == "phase" and event["phase"] == "action":
+            event["at_ns"] = 2_200_000_000
+    path.write_text("".join(json.dumps(event) + "\n" for event in events))
     changed = analyze_session(_load(root), cache_dir=cache)
     assert changed.overview[0, "cached_receiver_recordings"] == 0
     assert changed.phase_packet_counts.filter(pl.col("receiver_id") == "rx-1")[
@@ -307,19 +310,26 @@ def test_analyze_session_counts_sequence_disorder_in_delivery_order(tmp_path):
 
 def test_analyze_latest_session_uses_manifest_start_time(session, tmp_path):
     root = _root(session)
-    earlier = root.parent / "zzzz-earlier"
+    earlier = root.parent / "20260101T000000000000Z"
     shutil.copytree(root, earlier)
-    path = earlier / "session.json"
-    manifest = json.loads(path.read_text())
-    manifest["started_at_utc"] = "2026-01-01T00:00:00+00:00"
-    _json(path, manifest)
+    path = earlier / "session.log.jsonl"
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    for event in events:
+        event["utc"] = "2026-01-01T00:00:00+00:00"
+    events[0]["session_id"] = earlier.name
+    path.write_text("".join(json.dumps(event) + "\n" for event in events))
     report = analyze_latest_session(root.parent, tmp_path / "frames")
     assert report.session_dir == root
 
 
 def test_analyze_session_handles_no_attempts(tmp_path):
     root = _build(tmp_path)
-    shutil.rmtree(root / "trials")
+    path = root / "session.log.jsonl"
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    events = [
+        event for event in events if event["type"] in ("session_created", "plan_set")
+    ]
+    path.write_text("".join(json.dumps(event) + "\n" for event in events))
     report = analyze_session(_load(root))
     assert report.attempts.is_empty()
     assert report.receiver_issues.is_empty()

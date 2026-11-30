@@ -3,8 +3,11 @@
 //! A session owns the USB gateway. Each run is configured from the CGCF wire
 //! configuration, journals every accepted envelope before its ACK, maps
 //! transmitter timestamps to host capture times and publishes availability.
-//! A recoverable failure ends the run; the next run gets a fresh identity,
-//! journal and clock fit. Consumers receive accepted batches through a sink.
+//! Any failure ends the run; the next run gets a fresh identity, journal and
+//! clock fit. Only a requested stop or an invalid configuration ends the
+//! session. While the gateway USB node is absent the session waits for it
+//! without starting runs, and a returning gateway starts the next run at once.
+//! Consumers receive accepted batches through a sink.
 use crate::{
     acceptance::{Acceptor, Identities},
     acquisition::{Acquisition, BufferedIo, FrameIo, Monitor},
@@ -20,6 +23,8 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    any::Any,
+    panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -36,6 +41,11 @@ const STATUS_TIMEOUT_NS: u64 = 2_500_000_000;
 const PENDING_POLICY: (usize, u64) = (256, 750_000_000);
 const REFERENCE_POLICY: (u64, u64) = (1_000_000_000, 2_500_000_000);
 const OBSERVE_INTERVAL_NS: u64 = 100_000_000;
+/// How often an absent gateway USB node is looked for.
+const DEVICE_POLL: Duration = Duration::from_millis(250);
+/// Grace after the node appears: udev applies permissions and the gateway boots.
+const DEVICE_SETTLE: Duration = Duration::from_millis(1000);
+const PORT_OPEN_FAILED: &str = "could not open gateway port";
 
 /// Host monotonic clock in nanoseconds, shared with Python's `time.monotonic_ns`.
 pub fn monotonic_ns() -> u64 {
@@ -110,9 +120,16 @@ pub struct SessionConfig {
 
 /// Distinguish interrupted links from configuration, storage and identity failures.
 ///
-/// Fatal failures would recur on every new run, so the session stops.
-pub fn recoverable(message: &str) -> bool {
+/// A persistent failure (`false`) recurs on every run until something outside
+/// the session changes: the board, its firmware or provisioning, or storage.
+/// The session retries it at the maximum restart delay instead of backing off.
+/// Opening the port is always transient: right after a gateway is plugged in,
+/// udev may not have applied the node's permissions yet.
+pub fn transient(message: &str) -> bool {
     let text = message.to_lowercase();
+    if message.starts_with(PORT_OPEN_FAILED) {
+        return true;
+    }
     ![
         "mismatch",
         "journal",
@@ -166,64 +183,137 @@ fn pause(stop: &AtomicBool, duration: Duration) {
     }
 }
 
-/// Run until stop, restarting a fresh run after each recoverable failure.
+/// Wait until the gateway USB node exists; returns `false` once stop is requested.
 ///
-/// Returns `Err` only for a fatal failure; a requested stop returns `Ok`.
+/// Waiting starts no run, so an unplugged gateway leaves no journals behind
+/// and does not lengthen the restart backoff.
+fn await_gateway(config: &SessionConfig, stop: &AtomicBool, sink: &mut impl Sink) -> bool {
+    let path = &config.serial_path;
+    if path.exists() {
+        return true;
+    }
+    let port = path.display().to_string();
+    sink.observe(json!({
+        "state": "waiting_for_gateway",
+        "port": port,
+        "error": format!("gateway USB is not connected ({port})"),
+    }));
+    while !stop.load(Ordering::Acquire) {
+        pause(stop, DEVICE_POLL);
+        if path.exists() {
+            pause(stop, DEVICE_SETTLE);
+            return !stop.load(Ordering::Acquire);
+        }
+    }
+    false
+}
+
+/// Wait out a restart delay, ending early once the gateway USB node disappears
+/// so that a replugged gateway starts as soon as it returns.
+fn pause_before_retry(path: &Path, stop: &AtomicBool, delay: Duration) {
+    let until = Instant::now() + delay;
+    while !stop.load(Ordering::Acquire) && path.exists() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        pause(stop, DEVICE_POLL.min(left));
+    }
+}
+
+fn panic_text(panic: &(dyn Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown panic")
+}
+
+/// What one run reached before it ended.
+#[derive(Default)]
+struct Progress {
+    /// The run accepted at least one batch.
+    accepted: bool,
+    /// The run created its transport journal.
+    journaled: bool,
+}
+
+/// Run until stop, starting a fresh run after every failure.
+///
+/// Returns `Err` only for an invalid configuration; a requested stop returns
+/// `Ok`. A panic inside a run ends that run like any other failure.
 #[cfg(target_os = "linux")]
 pub fn run(config: &SessionConfig, stop: &AtomicBool, sink: &mut impl Sink) -> Result<(), String> {
     startup::validate_config(&config.radio_config)?;
     let first_run = u64be(&config.radio_config, 8);
     let mut restarts = 0u64;
     let mut attempt = 0u64;
+    // The last journaled run and why it ended, for the next journal's recovery link.
     let mut previous: Option<(u64, String)> = None;
     loop {
+        let present = config.serial_path.exists();
+        if !await_gateway(config, stop, sink) {
+            return Ok(());
+        }
+        if !present {
+            attempt = 0;
+        }
         let run = first_run.wrapping_add(restarts).max(1);
         let radio_config = startup::with_run(&config.radio_config, run)?;
-        let mut accepted = false;
-        let result = run_once(
-            config,
-            &radio_config,
-            previous.as_ref(),
-            stop,
-            sink,
-            &mut accepted,
-        );
+        let mut progress = Progress::default();
+        // The sink only sees whole calls, and every run rebuilds its own state.
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            run_once(
+                config,
+                &radio_config,
+                previous.as_ref(),
+                restarts > 0,
+                stop,
+                sink,
+                &mut progress,
+            )
+        }))
+        .unwrap_or_else(|panic| {
+            Err(format!(
+                "native session panicked: {}",
+                panic_text(panic.as_ref())
+            ))
+        });
         let error = match result {
             Ok(()) => return Ok(()),
             Err(error) if error == SINK_STOPPED => return Ok(()),
             Err(error) => error,
         };
-        let fatal = !recoverable(&error);
+        let persistent = !transient(&error);
+        attempt = if progress.accepted { 1 } else { attempt + 1 };
+        let delay = if persistent {
+            config.maximum_restart_delay_ms
+        } else {
+            config
+                .restart_delay_ms
+                .saturating_mul(attempt)
+                .min(config.maximum_restart_delay_ms)
+        };
+        let stopping = stop.load(Ordering::Acquire);
         sink.observe(json!({
-            "state": if stop.load(Ordering::Acquire) {
-                "stopped"
-            } else if fatal {
-                "failed"
-            } else {
-                "restarting"
-            },
+            "state": if stopping { "stopped" } else { "restarting" },
             "run": run.to_string(),
             "error": error,
-            "fatal": fatal,
+            "persistent": persistent,
             "restarts": restarts,
+            "retry_in_ms": delay,
         }));
-        if stop.load(Ordering::Acquire) {
+        if stopping {
             return Ok(());
-        }
-        if fatal {
-            return Err(error);
         }
         restarts += 1;
-        attempt = if accepted { 1 } else { attempt + 1 };
-        let delay = config
-            .restart_delay_ms
-            .saturating_mul(attempt)
-            .min(config.maximum_restart_delay_ms);
-        pause(stop, Duration::from_millis(delay));
+        if progress.journaled {
+            previous = Some((run, error));
+        }
+        pause_before_retry(&config.serial_path, stop, Duration::from_millis(delay));
         if stop.load(Ordering::Acquire) {
             return Ok(());
         }
-        previous = Some((run, error));
     }
 }
 
@@ -232,9 +322,10 @@ fn run_once(
     config: &SessionConfig,
     radio_config: &[u8],
     previous: Option<&(u64, String)>,
+    recovering: bool,
     stop: &AtomicBool,
     sink: &mut impl Sink,
-    accepted: &mut bool,
+    progress: &mut Progress,
 ) -> Result<(), String> {
     let info = RunInfo::from_config(radio_config)?;
     let run = info.run;
@@ -256,19 +347,21 @@ fn run_once(
         "reference_interval_ns": REFERENCE_POLICY.0,
         "reference_timeout_ns": REFERENCE_POLICY.1,
     });
-    let mut journal = Journal::create(&config.journal_root, run, metadata)
-        .map_err(|e| format!("journal: {e}"))?;
     sink.observe(json!({"state": "starting_radio", "run": run.to_string()}));
     let serial = crate::serial::Serial::open(Path::new(&config.serial_path))
-        .map_err(|e| format!("could not open gateway port: {e}"))?;
+        .map_err(|e| format!("{PORT_OPEN_FAILED}: {e}"))?;
     let mut controller = Controller::new(RadioStop { inner: serial, run });
     startup::prepare(
         &mut controller,
         &mac(&radio_config[32..38]),
-        previous.is_some(),
+        recovering,
         Duration::from_millis(config.relay_ready_timeout_ms),
     )?;
     let configured = startup::configure(&mut controller, radio_config, monotonic_us)?;
+    // Startup journals nothing, so runs that never configure the radio leave no directory.
+    let mut journal = Journal::create(&config.journal_root, run, metadata)
+        .map_err(|e| format!("journal: {e}"))?;
+    progress.journaled = true;
     let initial_ns = monotonic_ns();
     let journal_event = |journal: &mut Journal, kind: &str, now: u64, value: Value| {
         journal
@@ -395,7 +488,7 @@ fn run_once(
                     .iter()
                     .position(|mac| *mac == batch.mac)
                     .ok_or("unregistered receiver batch")?;
-                *accepted = true;
+                progress.accepted = true;
                 sink.batch(MappedBatch {
                     batch: Arc::new(batch.clone()),
                     slot,
@@ -482,18 +575,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn interrupted_links_restart_and_identity_or_storage_failures_stop() {
+    fn interrupted_links_are_transient_and_identity_or_storage_failures_persistent() {
         for message in [
             "gateway status timed out",
             "control transaction timed out",
             "gateway USB framing error",
             "could not open gateway port: No such file or directory (os error 2)",
+            "could not open gateway port: Permission denied (os error 13)",
             "reference failed or stale",
             "receiver/transmitter boot or clock discontinuity",
             "native record queue overflow",
             "wireless reference handshake timed out",
+            "native session panicked: index out of bounds",
         ] {
-            assert!(recoverable(message), "{message}");
+            assert!(transient(message), "{message}");
         }
         for message in [
             "gateway preflight identity mismatch",
@@ -502,7 +597,7 @@ mod tests {
             "verified receiver set differs from configured inventory",
             "device rejected control command; refused",
         ] {
-            assert!(!recoverable(message), "{message}");
+            assert!(!transient(message), "{message}");
         }
     }
 

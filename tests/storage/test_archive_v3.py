@@ -9,11 +9,9 @@ import pytest
 pytest.importorskip("pyarrow")
 
 from fall_detection._radio_native import (
-    StorageError,
     storage_archive_manifest,
     storage_files,
     storage_migrate,
-    storage_resolve_source,
     storage_verify_archive,
 )
 from journal_builder import build_session
@@ -81,21 +79,6 @@ def test_analysis_reads_the_same_tables_from_a_migrated_archive(tmp_path):
         new.attempts.drop(columns=["receiver_ids"])
     )
     assert old.read_packets().equals(new.read_packets())
-
-
-def test_discovery_uses_the_raw_version_3_archive_and_checks_its_predecessor(tmp_path):
-    _, source = old_archive(tmp_path)
-    predecessor = tmp_path / "data/old_raw/sessions" / source.name
-    predecessor.parent.mkdir(parents=True)
-    source.rename(predecessor)
-    destination = tmp_path / "data/raw/sessions" / f"{SESSION}.zip"
-    storage_migrate(str(predecessor), str(destination))
-    assert storage_resolve_source(str(tmp_path), SESSION) == (str(destination), 3)
-    # A changed predecessor no longer matches the recorded provenance.
-    with zipfile.ZipFile(predecessor, "a") as bundle:
-        bundle.writestr("original/extra.txt", b"changed")
-    with pytest.raises(StorageError, match="source differs"):
-        storage_resolve_source(str(tmp_path), SESSION)
 
 
 def test_verification_reports_a_damaged_archive(tmp_path):

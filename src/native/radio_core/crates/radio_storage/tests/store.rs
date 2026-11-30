@@ -1,8 +1,8 @@
 mod support;
 
 use radio_storage::{
-    ConvertOptions, EnsureStage, FrameQuery, FrameStore, annotations_dir_for,
-    convert_session_locked, ensure_frames, tables_current, vfs,
+    ConvertOptions, EnsureStage, FrameQuery, FrameStore, convert_session_locked, ensure_frames,
+    tables_current, vfs,
 };
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
@@ -48,14 +48,19 @@ fn tables_are_converted_once_and_reused_until_the_source_changes() {
     .unwrap();
     assert!(rebuilt);
 
-    // A changed attempt manifest changes the fingerprint and forces a conversion.
+    // A changed receiver map changes the fingerprint and forces a conversion;
+    // attempt manifests are not conversion inputs any more.
     let attempt = source
         .path()
         .join("trials/001_activity/attempt_01/attempt.json");
-    let text = fs::read_to_string(&attempt)
+    fs::write(&attempt, b"{}").unwrap();
+    let (_, converted) = ensure_frames(open().as_ref(), out.path(), false, &mut |_| {}).unwrap();
+    assert!(!converted);
+    let manifest = source.path().join("session.json");
+    let text = fs::read_to_string(&manifest)
         .unwrap()
-        .replace("non_fall", "walk");
-    fs::write(&attempt, text).unwrap();
+        .replace("\"rx-2\"", "\"rx-9\"");
+    fs::write(&manifest, text).unwrap();
     let (_, converted) = ensure_frames(open().as_ref(), out.path(), false, &mut |stage| {
         conversions += usize::from(stage == EnsureStage::Converting);
     })
@@ -84,8 +89,6 @@ fn concurrent_conversions_of_one_session_are_serialised_by_the_lock() {
                     // Every caller must be able to read what it was handed.
                     let (_, batches) = store.frames(&FrameQuery::default()).unwrap();
                     assert!(batches.iter().map(|b| b.num_rows()).sum::<usize>() > 0);
-                    store.attempts().unwrap();
-                    store.phases().unwrap();
                     (store.source_fingerprint().to_string(), converted, waited)
                 })
             })
@@ -124,7 +127,7 @@ fn an_incomplete_conversion_is_not_current() {
     )
     .unwrap();
     let fingerprint = store.source_fingerprint().to_string();
-    fs::remove_file(out.path().join("phases.parquet")).unwrap();
+    fs::remove_file(out.path().join("frames.parquet")).unwrap();
     assert!(!tables_current(out.path(), &fingerprint));
     assert!(!tables_current(&out.path().join("absent"), &fingerprint));
 }
@@ -239,7 +242,7 @@ fn a_direct_conversion_waits_for_the_conversion_lock() {
 }
 
 #[test]
-fn attempt_frames_are_the_frames_inside_the_window() {
+fn frames_can_be_selected_by_receiver_and_capture_window() {
     let source = session("store-window");
     let out = TempDir::new("store-window-out");
     let (store, _) = ensure_frames(
@@ -251,38 +254,20 @@ fn attempt_frames_are_the_frames_inside_the_window() {
     .unwrap();
     let (_, all) = store.frames(&FrameQuery::default()).unwrap();
     let total: usize = all.iter().map(|b| b.num_rows()).sum();
-    let (_, inside) = store
-        .attempt_frames(0, None, Some(vec!["receiver_id".into()]))
-        .unwrap();
-    assert_eq!(inside.iter().map(|b| b.num_rows()).sum::<usize>(), total);
     let (schema, one) = store
-        .attempt_frames(0, Some("rx-1".into()), Some(vec!["sequence".into()]))
+        .frames(&FrameQuery {
+            receiver_id: Some("rx-1".into()),
+            columns: Some(vec!["sequence".into()]),
+            ..FrameQuery::default()
+        })
         .unwrap();
     assert_eq!(schema.fields().len(), 1);
     let rows: usize = one.iter().map(|b| b.num_rows()).sum();
     assert!(rows > 0 && rows < total);
-    assert!(store.attempt_frames(1, None, None).is_err());
-    let (_, attempts) = store.attempts().unwrap();
-    assert_eq!(attempts.iter().map(|b| b.num_rows()).sum::<usize>(), 1);
 }
 
 #[test]
 fn an_empty_directory_is_not_a_store() {
     let dir = TempDir::new("store-empty");
     assert!(FrameStore::open(dir.path()).is_err());
-}
-
-#[test]
-fn annotations_are_implied_only_by_the_raw_sessions_layout() {
-    let dir = TempDir::new("store-annot");
-    let sessions = dir.path().join("data/raw/sessions");
-    fs::create_dir_all(&sessions).unwrap();
-    let archive = sessions.join("s.zip");
-    fs::write(&archive, b"x").unwrap();
-    let expected = dir.path().canonicalize().unwrap().join("data/annotations");
-    assert_eq!(annotations_dir_for(&archive), Some(expected));
-    let elsewhere = dir.path().join("loose.zip");
-    fs::write(&elsewhere, b"x").unwrap();
-    assert_eq!(annotations_dir_for(&elsewhere), None);
-    assert_eq!(annotations_dir_for(&dir.path().join("absent")), None);
 }

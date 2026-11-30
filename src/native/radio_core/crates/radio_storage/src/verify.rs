@@ -1,5 +1,5 @@
 //! Verify a converted session directory against its own manifest.
-use crate::convert::{ConvertOptions, FrameScope, convert_session, sha256_file};
+use crate::convert::{ConvertOptions, convert_session, sha256_file};
 use crate::error::{Error, Result};
 use crate::schema::SCHEMA_VERSION;
 use crate::vfs::Vfs;
@@ -204,28 +204,19 @@ pub fn verify_against_source(
     options: &ConvertOptions,
 ) -> Result<VerifyReport> {
     let mut report = verify_dir(dir)?;
-    // Reproduce with the scope the tables were built with.
-    let manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("conversion.json"))?)?;
-    let mut options = *options;
-    options.scope = match manifest["frame_scope"].as_str() {
-        Some("all") => FrameScope::All,
-        _ => FrameScope::Attempts,
-    };
-    let options = &options;
     let scratch = dir.join(".verify-reproduction");
     if scratch.exists() {
         std::fs::remove_dir_all(&scratch)?;
     }
     let result = convert_session(vfs, &scratch, options);
     let outcome = result.and_then(|_| {
-        for name in ["frames.parquet", "attempts.parquet", "phases.parquet"] {
-            let fresh = sha256_file(&scratch.join(name))?;
-            let recorded = sha256_file(&dir.join(name))?;
-            if fresh != recorded {
-                report.problems.push(format!(
-                    "{name}: fresh conversion differs from stored table"
-                ));
-            }
+        let name = "frames.parquet";
+        let fresh = sha256_file(&scratch.join(name))?;
+        let recorded = sha256_file(&dir.join(name))?;
+        if fresh != recorded {
+            report.problems.push(format!(
+                "{name}: fresh conversion differs from stored table"
+            ));
         }
         Ok(())
     });

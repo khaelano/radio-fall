@@ -5,7 +5,7 @@ that frees. Pass --apply to actually delete.
 
 Categories:
   empty-session    session directories under data/raw/sessions with no radio data
-  legacy-session   sessions that are not artifact schema 2 (obsolete layout)
+  legacy-session   obsolete pre-schema-2 sessions (explicit opt-in only)
   viewer-capture   data/raw/receivers (ad-hoc captures, opt-in only)
 
 Examples:
@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SESSIONS = ROOT / "data" / "raw" / "sessions"
 VIEWER = ROOT / "data" / "raw" / "receivers"
-ARTIFACT_SCHEMA_VERSION = 2
+ARTIFACT_SCHEMA_VERSION = 3
 
 
 def has_radio_data(session: Path) -> bool:
@@ -65,6 +65,8 @@ def has_radio_data(session: Path) -> bool:
 def artifact_schema(session: Path) -> object:
     """Return the recorded artifact schema, or None when it cannot be read."""
 
+    if (session / "session.log.jsonl").is_file():
+        return ARTIFACT_SCHEMA_VERSION
     try:
         value = json.loads((session / "session.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -112,7 +114,11 @@ def collect(args: argparse.Namespace) -> list[tuple[str, Path, int, str]]:
 
     if args.empty_sessions and SESSIONS.is_dir():
         for session in sorted(SESSIONS.iterdir()):
-            if not session.is_dir() or not older_than(session, args.keep_days):
+            if (
+                not session.is_dir()
+                or not older_than(session, args.keep_days)
+                or artifact_schema(session) in (2, 3)
+            ):
                 continue
             if not has_radio_data(session):
                 empty.add(session)
@@ -129,7 +135,7 @@ def collect(args: argparse.Namespace) -> list[tuple[str, Path, int, str]]:
             ):
                 continue
             schema = artifact_schema(session)
-            if schema != ARTIFACT_SCHEMA_VERSION:
+            if schema not in (2, ARTIFACT_SCHEMA_VERSION):
                 found.append(
                     (
                         "legacy-session",
@@ -176,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
         for value in (args.empty_sessions, args.legacy_sessions, args.viewer_captures)
     ):
         args.empty_sessions = True
-        args.legacy_sessions = True
+        args.legacy_sessions = False
 
     entries = collect(args)
     if not entries:

@@ -4,14 +4,13 @@ use crate::error::{Error, Result};
 use crate::read::{FrameQuery, read_frames_with_schema};
 use crate::schema::SCHEMA_VERSION;
 use crate::vfs::Vfs;
-use arrow_array::{Array, RecordBatch};
+use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde_json::{Map, Value, json};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
-const TABLES: [&str; 3] = ["frames.parquet", "attempts.parquet", "phases.parquet"];
+const TABLES: [&str; 1] = ["frames.parquet"];
 /// Tables whose contents were checked against `conversion.json`, by identity.
 const VERIFIED: &str = "verified.json";
 
@@ -127,15 +126,6 @@ fn remember_conversion(directory: &Path) {
     remember(directory, &Value::Object(record));
 }
 
-fn read_table(path: &Path) -> Result<Table> {
-    let builder = ParquetRecordBatchReaderBuilder::try_new(File::open(path)?)?;
-    let schema = builder.schema().clone();
-    let batches = builder
-        .build()?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok((schema, batches))
-}
-
 impl FrameStore {
     /// Open a converted session directory.
     pub fn open(directory: &Path) -> Result<Self> {
@@ -169,51 +159,9 @@ impl FrameStore {
             .unwrap_or_default()
     }
 
-    /// One row per recorded attempt.
-    pub fn attempts(&self) -> Result<Table> {
-        read_table(&self.directory.join("attempts.parquet"))
-    }
-
-    /// Phase intervals.
-    pub fn phases(&self) -> Result<Table> {
-        read_table(&self.directory.join("phases.parquet"))
-    }
-
     /// Frames matching `query`, pruned by row-group statistics.
     pub fn frames(&self, query: &FrameQuery) -> Result<Table> {
         read_frames_with_schema(&self.directory.join("frames.parquet"), query)
-    }
-
-    /// Frames captured inside one attempt window, `start_ns <= t < end_ns`.
-    ///
-    /// An attempt without an end time extends to the end of the session.
-    pub fn attempt_frames(
-        &self,
-        attempt_index: usize,
-        receiver_id: Option<String>,
-        columns: Option<Vec<String>>,
-    ) -> Result<Table> {
-        let (_, batches) = self.attempts()?;
-        let mut remaining = attempt_index;
-        for batch in &batches {
-            if remaining < batch.num_rows() {
-                let int = |name: &str| -> Result<&arrow_array::Int64Array> {
-                    batch
-                        .column_by_name(name)
-                        .and_then(|column| column.as_any().downcast_ref())
-                        .ok_or_else(|| Error(format!("attempts table has no int64 {name}")))
-                };
-                let (start, end) = (int("start_ns")?, int("end_ns")?);
-                return self.frames(&FrameQuery {
-                    receiver_id,
-                    capture_start_ns: Some(start.value(remaining)),
-                    capture_end_ns: (!end.is_null(remaining)).then(|| end.value(remaining)),
-                    columns,
-                });
-            }
-            remaining -= batch.num_rows();
-        }
-        Err(Error(format!("attempt {attempt_index} out of range")))
     }
 }
 

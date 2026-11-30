@@ -92,6 +92,18 @@ class Close:
 
 
 @dataclass(frozen=True)
+class _PrepareClose:
+    """Stop starting attempts while inputs flush their final events."""
+
+    ready: threading.Event
+
+
+@dataclass(frozen=True)
+class DisableVideo:
+    """Continue without the camera (it stays off for the rest of this run)."""
+
+
+@dataclass(frozen=True)
 class InputHealth:
     """Readiness of one input.
 
@@ -219,6 +231,7 @@ class Runtime:
     message: str = ""
     message_id: int = 0
     closed: bool = False
+    closing: bool = False
 
     @property
     def inputs_ready(self) -> bool:
@@ -343,6 +356,8 @@ class SessionCore:
             return "the session is closed"
         if isinstance(command, Close):
             return None
+        if runtime.closing:
+            return "the session is closing"
         if runtime.fault is not None:
             return f"the session cannot be written: {runtime.fault}"
         if isinstance(command, AddNote):
@@ -434,10 +449,40 @@ class SessionCore:
             )
 
     def _handle(self, message: object, now_ns: int) -> None:
-        if isinstance(message, HealthReport):
+        if isinstance(message, _PrepareClose):
+            try:
+                self.runtime = replace(self.runtime, closing=True)
+                if self.runtime.fault is None:
+                    if self.state.active_attempt is not None:
+                        self._end(
+                            "incomplete",
+                            "the session was closed during the attempt",
+                            now_ns,
+                            now_ns,
+                        )
+                    self._measure_now(now_ns)
+                if self.video is not None:
+                    self.video.set_gate(False)
+            finally:
+                message.ready.set()
+        elif isinstance(message, HealthReport):
             self._health(message, now_ns)
         elif isinstance(message, RadioInterrupted):
             self._radio_interrupted(message.reason, now_ns)
+        elif isinstance(message, DisableVideo):
+            if self.video is not None:
+                self.video.set_gate(False)
+            self.video = None
+            self.runtime = replace(
+                self.runtime,
+                video=InputHealth("off", "camera turned off by the operator"),
+            )
+            if self.runtime.fault is None and not self.runtime.closed:
+                self._emit(
+                    "video_status",
+                    {"state": "off", "detail": "camera turned off by the operator"},
+                    now_ns,
+                )
         elif isinstance(message, VideoSegment):
             if self.runtime.fault is None and not self.runtime.closed:
                 self._emit("video_segment", message.payload, now_ns)
@@ -743,6 +788,8 @@ class SessionCore:
 
     def _drive(self, now_ns: int) -> None:
         """Continuous mode: accept, retry and start trials without the operator."""
+        if self.runtime.closing:
+            return
         undecided = self.state.undecided_attempt
         if undecided is not None:
             self._decide(
@@ -762,6 +809,8 @@ class SessionCore:
             self.runtime = replace(self.runtime, radio=report.health)
             self._log_level("radio_status", "_radio_level", report.health, now_ns)
         elif report.source == "video":
+            if self.video is None:
+                return  # the camera was turned off; late reports are ignored
             self.runtime = replace(self.runtime, video=report.health)
             self._log_level("video_status", "_video_level", report.health, now_ns)
             attempt = self.state.active_attempt
@@ -917,6 +966,14 @@ class EngineThread:
         self.submit(Close(reason))
         self._thread.join(timeout)
         return not self._thread.is_alive()
+
+    def prepare_close(self, timeout: float = 10.0) -> bool:
+        """Stop trials, retaining the writer until radio and video have flushed."""
+        if self._stopped.is_set():
+            return True
+        ready = threading.Event()
+        self.submit(_PrepareClose(ready))
+        return ready.wait(timeout)
 
     @property
     def running(self) -> bool:

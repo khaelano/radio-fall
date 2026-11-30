@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 _FRAME_TABLE_FILES = (
     "conversion.json",
     "frames.parquet",
-    "attempts.parquet",
-    "phases.parquet",
 )
 
 
@@ -136,4 +134,8 @@ def raw_root_of(session: "AnalysisSession") -> Path:
         The raw archive root for sessions under ``sessions/``, else the source.
     """
     source = Path(str(session.manifest["source_directory"]))
-    return source.parent.parent if source.parent.name == "sessions" else source
+    return (
+        source.parent.parent
+        if source.parent.name == "sessions" and source.parent.parent.name == "raw"
+        else source
+    )

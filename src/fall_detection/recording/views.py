@@ -285,14 +285,15 @@ def console_view(snapshot: Snapshot) -> ConsoleView:
     state, runtime, allowed = snapshot.state, snapshot.runtime, snapshot.allowed
     phase = console_phase(snapshot)
     active = state.active_attempt
+    attempt = active or state.undecided_attempt
     trial = state.current_trial
     scenario = (
         active.scenario if active is not None else (trial.scenario if trial else None)
     )
     if scenario is not None and trial is not None:
         number = (
-            active.number
-            if active is not None
+            attempt.number
+            if attempt is not None
             else state.attempt_count(trial.trial) + 1
         )
         position = (state.current_index or 0) + 1

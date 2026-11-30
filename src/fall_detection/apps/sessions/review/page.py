@@ -18,7 +18,18 @@ from fall_detection.recording.review import (
     AttemptReview,
 )
 
-from ..widgets import Jobs, button, label
+from ..widgets import (
+    Jobs,
+    Preview,
+    ScrollContent,
+    button,
+    label,
+    panel,
+    scroll_panel,
+    signal_color,
+    status_color,
+    style_plot,
+)
 from .loader import load_session, plot_attempt, session_coverage, video_frame
 from .timeline import Timeline
 
@@ -53,13 +64,18 @@ class ReviewPage(QtWidgets.QWidget):
         self.status = label()
         layout.addWidget(self.status)
         self.tabs = QtWidgets.QTabWidget()
-        layout.addWidget(self.tabs)
-        review = QtWidgets.QWidget()
-        self.tabs.addTab(review, "Attempts")
-        row = QtWidgets.QHBoxLayout(review)
-        side = QtWidgets.QVBoxLayout()
+        layout.addWidget(self.tabs, 1)
+        attempts = ScrollContent()
+        row = QtWidgets.QHBoxLayout(attempts)
+        row.setContentsMargins(6, 6, 6, 6)
+        self.tabs.addTab(scroll_panel(attempts), "Attempts")
+        side_widget, side = panel()
+        side_widget.setMinimumWidth(176)
+        side_widget.setMaximumWidth(225)
+        side.addWidget(label("Attempts", size=12, bold=True))
         self.search = QtWidgets.QLineEdit()
-        self.search.setPlaceholderText("Filter label, key, or status")
+        self.search.setPlaceholderText("Search attempts")
+        self.search.setAccessibleName("Filter attempts")
         self.search.textChanged.connect(self.filter_attempts)
         side.addWidget(self.search)
         self.decision_filter = QtWidgets.QComboBox()
@@ -74,59 +90,87 @@ class ReviewPage(QtWidgets.QWidget):
                 "undecided",
             ]
         )
+        self.decision_filter.setAccessibleName("Recording decision")
         self.decision_filter.currentTextChanged.connect(self.filter_attempts)
         side.addWidget(self.decision_filter)
         self.review_filter = QtWidgets.QComboBox()
+        self.review_filter.setAccessibleName("Review state")
         self.review_filter.addItems(["All review states", *INCLUSION])
         self.review_filter.currentTextChanged.connect(self.filter_attempts)
         side.addWidget(self.review_filter)
         self.attempt_list = QtWidgets.QListWidget()
-        self.attempt_list.setMinimumWidth(235)
+        self.attempt_list.setWordWrap(True)
+        self.attempt_list.setAlternatingRowColors(True)
         self.attempt_list.currentItemChanged.connect(self.select_attempt)
         side.addWidget(self.attempt_list, 1)
-        side_widget = QtWidgets.QWidget()
-        side_widget.setLayout(side)
-        side_widget.setMaximumWidth(320)
-        row.addWidget(side_widget)
-        centre = QtWidgets.QVBoxLayout()
-        self.video = label("Select an attempt")
-        self.video.setAlignment(QtCore.Qt.AlignCenter)
-        self.video.setMinimumHeight(180)
-        self.video.setMaximumHeight(260)
-        centre.addWidget(self.video)
+        row.addWidget(side_widget, 1)
+        center_widget, centre = panel()
+        center_widget.setMinimumWidth(355)
+        self.video = Preview("Select an attempt")
+        self.video.setMinimumHeight(130)
+        self.video.setMaximumHeight(220)
+        centre.addWidget(self.video, 2)
         transport = QtWidgets.QHBoxLayout()
         self.play_button = button("Play", self.toggle_play, transport)
         self.play_button.setEnabled(False)
         self.position = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        self.position.setAccessibleName("Playback position")
         self.position.setRange(0, 10000)
-        self.position.sliderMoved.connect(
-            lambda value: self.timeline.seek(value / 10000 * self.timeline.duration)
+        self.position.setEnabled(False)
+        self.position.valueChanged.connect(
+            lambda value: self.timeline.seek(
+                value / self.position.maximum() * self.timeline.duration
+            )
         )
         transport.addWidget(self.position, 1)
         self.time_label = label("0.0 s")
         transport.addWidget(self.time_label)
         centre.addLayout(transport)
+        signals = QtWidgets.QHBoxLayout()
+        receiver_label = label("Receiver")
         self.receiver = QtWidgets.QComboBox()
+        self.receiver.setAccessibleName("Receiver")
         self.receiver.currentTextChanged.connect(self.redraw)
-        centre.addWidget(self.receiver)
+        signals.addWidget(receiver_label)
+        signals.addWidget(self.receiver)
+        signals.addStretch()
+        self.signal_view = QtWidgets.QComboBox()
+        self.signal_view.setAccessibleName("Signal detail")
+        self.signal_view.addItems(["CSI amplitude", "RSSI"])
+        signals.addWidget(label("Detail"))
+        signals.addWidget(self.signal_view)
+        centre.addLayout(signals)
         self.timeline = Timeline()
+        self.signal_view.currentIndexChanged.connect(
+            self.timeline.detail.setCurrentIndex
+        )
         self.timeline.cursor_changed.connect(self.seek)
         self.timeline.mark_changed.connect(self.set_mark)
-        centre.addWidget(self.timeline, 1)
-        row.addLayout(centre, 1)
-        form_box = QtWidgets.QGroupBox("Review · autosaved")
-        form_box.setMaximumWidth(280)
-        form = QtWidgets.QFormLayout(form_box)
+        centre.addWidget(self.timeline, 5)
+        row.addWidget(center_widget, 5)
+        self.form_box, annotations = panel()
+        self.form_box.setMinimumWidth(244)
+        self.form_box.setMaximumWidth(270)
+        annotations.addWidget(label("Annotations", size=12, bold=True))
+        self.save_status = label("All changes saved")
+        annotations.addWidget(self.save_status)
+        self.reload_button = button("Reload review…", self.reload_review, annotations)
+        self.reload_button.hide()
+        fields = ScrollContent()
+        form = QtWidgets.QFormLayout(fields)
+        form.setContentsMargins(0, 0, 4, 0)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
         self.recorded_label = label()
         form.addRow("Recorded", self.recorded_label)
         self.corrected_label = QtWidgets.QLineEdit()
-        self.corrected_label.setPlaceholderText("Keep recorded label")
+        self.corrected_label.setPlaceholderText("Recorded label")
         self.inclusion = QtWidgets.QComboBox()
         self.inclusion.addItems(INCLUSION)
         self.quality = QtWidgets.QComboBox()
         self.quality.addItems(QUALITY)
         self.notes = QtWidgets.QPlainTextEdit()
-        self.notes.setMaximumHeight(160)
+        self.notes.setFixedHeight(68)
         for title, widget in (
             ("Label", self.corrected_label),
             ("Inclusion", self.inclusion),
@@ -150,13 +194,8 @@ class ReviewPage(QtWidgets.QWidget):
         form.addRow(button_row)
         form.addRow(button("Clear marks", self.clear_marks))
         form.addRow(button("Undo  Ctrl+Z", self.undo))
-        self.save_status = label("All changes saved")
-        form.addRow(self.save_status)
-        self.reload_button = button("Reload review…", self.reload_review)
-        self.reload_button.hide()
-        form.addRow(self.reload_button)
-        row.addWidget(form_box)
-        self.form_box = form_box
+        annotations.addWidget(scroll_panel(fields), 1)
+        row.addWidget(self.form_box, 1)
         self.form_box.setEnabled(False)
         self.corrected_label.textEdited.connect(self.edit_attempt)
         self.inclusion.currentTextChanged.connect(self.edit_attempt)
@@ -184,9 +223,18 @@ class ReviewPage(QtWidgets.QWidget):
             shortcut.setAutoRepeat(False)
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
-        session = QtWidgets.QWidget()
-        self.tabs.addTab(session, "Session")
+        session = ScrollContent()
+        self.tabs.addTab(scroll_panel(session), "Session")
         session_layout = QtWidgets.QVBoxLayout(session)
+        metadata_box, metadata_layout = panel()
+        metadata_layout.addWidget(label("Session metadata", size=12, bold=True))
+        self.session_save_status = label("All changes saved")
+        metadata_layout.addWidget(self.session_save_status)
+        self.session_reload_button = button("Reload review…", self.reload_review)
+        metadata_layout.addWidget(
+            self.session_reload_button, alignment=QtCore.Qt.AlignLeft
+        )
+        self.session_reload_button.hide()
         metadata_form = QtWidgets.QFormLayout()
         self.metadata = {}
         for name in METADATA_FIELDS:
@@ -194,17 +242,19 @@ class ReviewPage(QtWidgets.QWidget):
             field.editingFinished.connect(lambda n=name: self.edit_metadata(n))
             self.metadata[name] = field
             metadata_form.addRow(name.replace("_", " ").capitalize(), field)
-        session_layout.addLayout(metadata_form)
+        metadata_layout.addLayout(metadata_form)
+        session_layout.addWidget(metadata_box)
         self.coverage_plot = pg.PlotWidget(
             title="Session packet presence · 1 s bins · radio interruptions marked"
         )
-        self.coverage_plot.setBackground(None)
         self.coverage_plot.setLabel("bottom", "Time from first packet", units="s")
-        session_layout.addWidget(self.coverage_plot)
+        self.coverage_plot.setMinimumHeight(140)
+        style_plot(self.coverage_plot)
+        session_layout.addWidget(self.coverage_plot, 1)
         QtWidgets.QApplication.instance().focusChanged.connect(self.update_shortcuts)
         self.history = QtWidgets.QPlainTextEdit()
         self.history.setReadOnly(True)
-        session_layout.addWidget(self.history)
+        session_layout.addWidget(self.history, 1)
 
     def update_shortcuts(
         self, _previous: QtWidgets.QWidget | None, focus: QtWidgets.QWidget | None
@@ -225,13 +275,18 @@ class ReviewPage(QtWidgets.QWidget):
         self.plot_data = self._video_target = None
         self._plot_job = self._video_job = None
         self.timeline.clear_data()
-        self.video.setText("Select an attempt")
+        self.video.show_message("Select an attempt")
+        self.position.setEnabled(False)
+        self.position.setValue(0)
+        self.time_label.setText("0.0 s")
         self.play_button.setEnabled(False)
         self.play_button.setText("Play")
         self.document = self.saved = self.store = None
         self.undo_stack.clear()
         self.attempt_list.clear()
         self.form_box.setEnabled(False)
+        self.save_error = False
+        self.set_save_status("All changes saved")
         self.status.setText("Loading session…")
         self.heading.setText(f"Review · {source.name}")
         self.jobs.start(
@@ -254,9 +309,10 @@ class ReviewPage(QtWidgets.QWidget):
         self.attempts = {attempt.key: attempt for attempt in self.recorded.attempts}
         self.loading = False
         self.save_error = False
-        self.reload_button.hide()
+        count = len(self.recorded.attempts)
+        unit = "attempt" if count == 1 else "attempts"
         self.status.setText(
-            f"{len(self.recorded.attempts)} attempts · phase cues are not measured movement onset"
+            f"{count} {unit} · Use onset and end to mark observed movement."
         )
         self.heading.setText(
             f"{self.recorded.created.get('participant_id', '')} · {self.recorded.session_id}"
@@ -338,6 +394,12 @@ class ReviewPage(QtWidgets.QWidget):
         self.play_timer.stop()
         self.play_button.setText("Play")
         self.play_button.setEnabled(False)
+        self.position.setEnabled(False)
+        self.timeline.clear_data()
+        blocker = QtCore.QSignalBlocker(self.position)
+        self.position.setValue(0)
+        del blocker
+        self.time_label.setText("0.0 s")
         self.attempt = self.attempts[item.data(QtCore.Qt.UserRole)]
         self.form_box.setEnabled(True)
         self.fill_form()
@@ -347,7 +409,7 @@ class ReviewPage(QtWidgets.QWidget):
         if self._video_job:
             self._video_job.cancelled.set()
             self._video_job = None
-        self.video.setText("Loading attempt…")
+        self.video.show_message("Loading attempt…")
         attempt, analysis = self.attempt, self.analysis
         self._plot_job = self.jobs.start(
             lambda _progress, cancel: plot_attempt(analysis, attempt.key, cancel),
@@ -375,6 +437,7 @@ class ReviewPage(QtWidgets.QWidget):
             return
         self.plot_data = data
         self.play_button.setEnabled(True)
+        self.position.setEnabled(True)
         blocker = QtCore.QSignalBlocker(self.receiver)
         self.receiver.clear()
         self.receiver.addItems(list(data["receivers"]))
@@ -418,7 +481,8 @@ class ReviewPage(QtWidgets.QWidget):
             self.populate_attempts()
             self.changed()
         except ValueError as exc:
-            self.status.setText(str(exc))
+            if not self.save_error:
+                self.set_save_status(str(exc))
 
     def set_mark(self, name: str, seconds: float) -> None:
         """Set onset/end at the cursor or a dragged timeline line."""
@@ -468,9 +532,19 @@ class ReviewPage(QtWidgets.QWidget):
 
     def changed(self) -> None:
         """Schedule autosave and show pending state immediately."""
-        self.save_status.setText("Changes pending…")
         if not self.save_error:
+            if not self.saving:
+                self.set_save_status("Changes pending…")
             self.save_timer.start()
+
+    def set_save_status(self, message: str) -> None:
+        """Show the same save state beside attempt and session annotations."""
+        tone = status_color(self, "error" if self.save_error else "off")
+        for status in (self.save_status, self.session_save_status):
+            status.setText(message)
+            status.setStyleSheet(f"color: {tone}")
+        self.reload_button.setVisible(self.save_error)
+        self.session_reload_button.setVisible(self.save_error)
 
     def flush(self) -> None:
         """Save one immutable snapshot; edits made during the write stay pending."""
@@ -478,12 +552,12 @@ class ReviewPage(QtWidgets.QWidget):
         if self.saving or self.save_error or self.document is None:
             return
         if self.document.body() == self.saved.body():
-            self.save_status.setText("All changes saved")
+            self.set_save_status("All changes saved")
             self.finish_leave()
             return
         self.saving = True
         document, store, base = self.document, self.store, self.saved.revision
-        self.save_status.setText("Saving…")
+        self.set_save_status("Saving…")
         self.save_jobs.start(
             lambda _progress, _cancel: store.save(document, base_revision=base),
             self.saved_document,
@@ -501,7 +575,7 @@ class ReviewPage(QtWidgets.QWidget):
             history=document.history,
             content_sha256=document.content_sha256,
         )
-        self.save_status.setText(f"Saved · revision {document.revision}")
+        self.set_save_status(f"Saved · revision {document.revision}")
         if self.document.body() != self.saved.body():
             self.flush()
         else:
@@ -511,8 +585,7 @@ class ReviewPage(QtWidgets.QWidget):
         """Keep local edits visible on a conflict or write error."""
         self.saving = False
         self.save_error = True
-        self.save_status.setText(f"Not saved: {message}")
-        self.reload_button.show()
+        self.set_save_status(f"Save failed\n{message}")
         self._leave_callback = None
 
     def reload_review(self) -> None:
@@ -529,7 +602,6 @@ class ReviewPage(QtWidgets.QWidget):
         try:
             self.document = self.saved = self.store.load()
             self.save_error = False
-            self.reload_button.hide()
             self.undo_stack.clear()
             self.populate_attempts()
             self.fill_form()
@@ -539,7 +611,7 @@ class ReviewPage(QtWidgets.QWidget):
                         name, self.recorded.created.get(name, "")
                     )
                 )
-            self.save_status.setText("All changes saved")
+            self.set_save_status("All changes saved")
         except (OSError, ValueError) as exc:
             self.save_failed(str(exc))
 
@@ -564,7 +636,20 @@ class ReviewPage(QtWidgets.QWidget):
         """Finish pending autosaves before navigating or closing."""
         self.play_timer.stop()
         if self.save_error:
-            self.status.setText("Resolve the unsaved review before leaving this page.")
+            answer = QtWidgets.QMessageBox.question(
+                self,
+                "Review not saved",
+                "The last review changes could not be saved. Leave anyway and "
+                "discard them? Choose No to stay and reload or retry.",
+                defaultButton=QtWidgets.QMessageBox.No,
+            )
+            if answer != QtWidgets.QMessageBox.Yes:
+                self.status.setText("Reload the review or retry before leaving.")
+                return
+            self.save_error = False
+            self.document = self.saved
+            self.jobs.cancel()
+            callback()
             return
         self._leave_callback = callback
         if self.document is None:
@@ -581,9 +666,11 @@ class ReviewPage(QtWidgets.QWidget):
 
     def seek(self, seconds: float) -> None:
         """Sync slider, cursor, and nearest video observation."""
+        blocker = QtCore.QSignalBlocker(self.position)
         self.position.setValue(
-            round(seconds / max(0.01, self.timeline.duration) * 10000)
+            round(seconds / max(0.01, self.timeline.duration) * self.position.maximum())
         )
+        del blocker
         self.time_label.setText(f"{seconds:.2f} / {self.timeline.duration:.2f} s")
         if not self.attempt or not self.recorded:
             return
@@ -616,22 +703,16 @@ class ReviewPage(QtWidgets.QWidget):
             image = QtGui.QImage(
                 rgb, width, height, width * 3, QtGui.QImage.Format_RGB888
             ).copy()
-            self.video.setPixmap(
-                QtGui.QPixmap.fromImage(image).scaled(
-                    self.video.size(),
-                    QtCore.Qt.KeepAspectRatio,
-                    QtCore.Qt.SmoothTransformation,
-                )
-            )
+            self.video.show_frame(image)
         else:
-            self.video.setText("No indexed video at this time")
+            self.video.show_message("No indexed video at this time")
         if self._video_target != target:
             self.load_video()
 
     def video_failed(self, message: str) -> None:
         """Keep signal review available when an optional clip cannot be decoded."""
         self._video_job = None
-        self.video.setText(f"Video unavailable: {message}")
+        self.video.show_message(f"Video unavailable · {message}")
 
     def toggle_play(self) -> None:
         """Play or pause along the same host-time axis as CSI."""
@@ -666,10 +747,10 @@ class ReviewPage(QtWidgets.QWidget):
     def coverage_loaded(self, data: dict) -> None:
         """Plot session-wide presence and radio interruption events."""
         self.coverage_plot.clear()
-        from .timeline import COLORS
-
         for index, (receiver, (times, present)) in enumerate(data["receivers"].items()):
-            self.coverage_plot.plot(times, index + 0.7 * present, pen=COLORS[index % 4])
+            self.coverage_plot.plot(
+                times, index + 0.7 * present, pen=signal_color(self, index)
+            )
         self.coverage_plot.getAxis("left").setTicks(
             [[(i, r) for i, r in enumerate(data["receivers"])]]
         )

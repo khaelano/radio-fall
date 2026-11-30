@@ -228,7 +228,10 @@ on their hardware and data, and are not reproduced here.
 
 - **Desktop commands:** `csi-live` shows the CSI dashboard or passes the gateway
   to the native detector. `csi-sessions` provides the library, recording console,
-  performer screen and review. `csi-radio` checks and provisions boards. The
+  performer screen and review. Guided setup uses protocol timings. Continuous
+  setup shows segment limits and starts as inputs become ready. Review keeps
+  the same cursor when switching between amplitude and RSSI. `csi-radio` checks
+  and provisions boards. The
   new collector runs guided or continuous sessions and edits unlocked trials
   with permanent trial IDs and versioned revisions. Its optional camera writes
   indexed Matroska segments in a separate process. The review timeline supports

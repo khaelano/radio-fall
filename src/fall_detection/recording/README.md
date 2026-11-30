@@ -1,12 +1,20 @@
 # Recording and review
 
 Run `uv run --no-sync csi-sessions` to open the session library. Choose **New
-session**, enter the participant and select protocol blocks or continuous
-activity, then choose an optional camera. The console waits for the configured
-receivers and capture clock before starting. In guided mode, confirm the action
-after the performer moves, then accept, retry or skip. An attempt with coverage
-warnings needs a second Accept press. A radio interruption invalidates the active
-attempt and starts are blocked until the inputs recover.
+session** and enter the participant. **Guided protocol** uses the selected
+scenario blocks and their timings. Choose **Open recording console** when the
+trial count is correct. **Continuous non-fall recording** shows the planned
+duration from the segment length and maximum count. It starts automatically
+when the inputs are ready. Optional video defaults to 1280 × 720 at 30 fps.
+
+The console shows the current cue, signals, input status, queue and camera
+preview together. Drag the dividers to resize the panels. The monitoring area
+scrolls in smaller windows. **Radio details** opens the receiver plots and
+diagnostics.
+In guided mode, confirm the action after the performer moves, then accept,
+retry or skip. An attempt with coverage warnings needs a second Accept press.
+A radio interruption invalidates the active attempt and blocks starts until
+the inputs recover.
 
 | Shortcut | Console action |
 | --- | --- |
@@ -19,13 +27,18 @@ attempt and starts are blocked until the inputs recover.
 | Ctrl+W | Close and pause, with the option to seal a completed session |
 
 **Performer screen** uses the second display when available. In the library,
+filter by lifecycle status or search by participant, date or session.
 **Resume** uses a paused folder and **Review** opens a paused folder or sealed
-archive. Selecting **Seal** verifies the archive and moves the working folder
-aside. **Discard empty** moves a session without attempts to recoverable trash.
+archive. **More actions** contains **Seal**, **Convert legacy** and
+**Discard empty** where available. Sealing verifies the archive and moves the
+working folder aside. Discarding moves a session without attempts to
+recoverable trash.
 
 Review orders attempts by recording order and filters them in memory. J/K moves
-through visible attempts. Click or drag the timeline cursor to seek video.
-O and Shift+O mark onset and end, and I/X set inclusion. The form autosaves to
+through visible attempts. Click a signal or drag the timeline cursor to seek
+video. Switch the detail plot between CSI amplitude and RSSI while keeping the
+current time. O and Shift+O mark onset and end, and I/X set inclusion. The
+annotation panel shows autosave status and conflicts. Reviews save to
 `data/annotations/<id>/review.json`. The Session tab contains metadata, plan
 history, events and receiver coverage.
 

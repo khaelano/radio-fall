@@ -32,6 +32,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
             simulated_radio_factory() if args.simulate else live_radio_factory(args)
         )
         self.runner = None
+        self.console_live = False
         self.busy = False
         self._quitting = False
         self._allow_close = False
@@ -39,23 +40,22 @@ class SessionsWindow(QtWidgets.QMainWindow):
         self.bridge = Bridge(self)
         self.bridge.snapshot.connect(self.snapshot_received, QtCore.Qt.QueuedConnection)
         self.setWindowTitle("CSI sessions")
-        self.resize(1440, 960)
+        self.resize(1280, 720)
         root = QtWidgets.QWidget()
         self.setCentralWidget(root)
         layout = QtWidgets.QVBoxLayout(root)
         top = QtWidgets.QHBoxLayout()
-        button("Library", self.show_library, top)
-        button("New session", self.new_session, top)
+        self.library_button = button("Back to library", self.show_library, top)
         top.addStretch()
-        top.addWidget(
-            label(
-                "SIMULATED INPUTS" if args.simulate else "CSI recording and review",
-                bold=True,
-            )
-        )
-        layout.addLayout(top)
+        if args.simulate:
+            top.addWidget(label("Simulated inputs", bold=True, muted=True))
+        self.navigation = QtWidgets.QWidget()
+        top.setContentsMargins(0, 0, 0, 0)
+        self.navigation.setLayout(top)
+        layout.addWidget(self.navigation)
         self.message = label()
         layout.addWidget(self.message)
+        self.message.hide()
         self.progress = QtWidgets.QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.hide()
@@ -67,6 +67,8 @@ class SessionsWindow(QtWidgets.QMainWindow):
         self.review = ReviewPage(self.paths)
         for page in (self.library, self.console, self.review):
             self.pages.addWidget(page)
+        self.pages.currentChanged.connect(self.update_navigation)
+        self.update_navigation()
         self.library.action.connect(self.library_action)
         self.console.close_requested.connect(self.close_session)
         self.console.disable_camera.connect(self.disable_camera)
@@ -95,12 +97,23 @@ class SessionsWindow(QtWidgets.QMainWindow):
         self.busy = bool(message)
         self.progress.setVisible(self.busy)
         self.pages.setEnabled(not self.busy)
+        self.set_message(message)
+
+    def update_navigation(self) -> None:
+        """Only offer library navigation on pages that can use it."""
+        reviewing = self.pages.currentWidget() is self.review
+        self.library_button.setVisible(reviewing)
+        self.navigation.setVisible(reviewing or self.args.simulate)
+
+    def set_message(self, message: str) -> None:
+        """Show lifecycle progress or errors when there is something to report."""
         self.message.setText(message)
+        self.message.setVisible(bool(message))
 
     def failed(self, message: str) -> None:
         """Keep failures visible without throwing through a Qt slot."""
         self.set_busy()
-        self.message.setText(message)
+        self.set_message(message)
         if self._quitting and self.runner is None:
             self.finish_quit()
 
@@ -109,9 +122,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
         if self.busy:
             return
         if self.runner is not None:
-            self.message.setText(
-                "Close the recording session to return to the library."
-            )
+            self.set_message("Close the recording session to return to the library.")
             return
         if self.pages.currentWidget() is self.review:
             self.review.leave(self.library_visible)
@@ -126,7 +137,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
     def new_session(self) -> None:
         """Collect the request before constructing any radio or camera input."""
         if self.busy or self.runner is not None:
-            self.message.setText("Close the current session before starting another.")
+            self.set_message("Close the current session before starting another.")
             return
         if self.pages.currentWidget() is self.review:
             self.review.leave(self.new_dialog)
@@ -144,6 +155,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
         if self.busy or self.runner is not None:
             return
         self.set_busy("Opening the recording session…")
+        self.console_live = True
         self.pages.setCurrentWidget(self.console)
 
         def start(progress, _cancel):
@@ -162,9 +174,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
                 raise
             return runner
 
-        self.jobs.start(
-            start, self.runner_started, self.start_failed, self.message.setText
-        )
+        self.jobs.start(start, self.runner_started, self.start_failed, self.set_message)
 
     def runner_started(self, runner: Runner) -> None:
         """Attach the console after successful background startup."""
@@ -176,12 +186,15 @@ class SessionsWindow(QtWidgets.QMainWindow):
 
     def start_failed(self, message: str) -> None:
         """Show a startup error and leave any saved empty session discoverable."""
+        self.console_live = False
         self.console.detach()
         self.library_visible()
         self.failed(f"Could not start recording: {message}")
 
     def snapshot_received(self, snapshot) -> None:
-        """Consume snapshots only on Qt's GUI thread."""
+        """Consume snapshots only on Qt's GUI thread, and only for the open session."""
+        if not self.console_live:
+            return  # a late snapshot from a session that already closed
         if self.runner is None or snapshot.state.session_id == self.runner.root.name:
             self.console.render(snapshot)
 
@@ -195,10 +208,11 @@ class SessionsWindow(QtWidgets.QMainWindow):
         seal_after = False
         discard_after = False
         if state and state.complete:
+            unit = "segment" if state.mode == "continuous" else "trial"
             answer = QtWidgets.QMessageBox.question(
                 self,
                 "Session complete",
-                "Every trial is resolved. Seal this session now?",
+                f"Every {unit} is resolved. Seal this session now?",
                 defaultButton=QtWidgets.QMessageBox.Yes,
             )
             seal_after = answer == QtWidgets.QMessageBox.Yes
@@ -221,16 +235,15 @@ class SessionsWindow(QtWidgets.QMainWindow):
                 return discard(self.paths, runner.root.name)
             return runner.root
 
-        self.jobs.start(
-            stop, self.runner_closed, self.close_failed, self.message.setText
-        )
+        self.jobs.start(stop, self.runner_closed, self.close_failed, self.set_message)
 
     def runner_closed(self, path: Path) -> None:
         """Return to one library entry after all resources and locks are released."""
         self.runner = None
+        self.console_live = False
         self.console.detach()
         self.set_busy()
-        self.message.setText(f"Saved {path}")
+        self.set_message(f"Saved {path}")
         if self._quitting:
             self.finish_quit()
         else:
@@ -240,6 +253,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
         """Keep an incompletely stopped runner available for another close attempt."""
         if self.runner is not None and not self.runner.engine.running:
             self.runner = None
+            self.console_live = False
             self.console.detach()
             self.library_visible()
         self._quitting = False
@@ -294,7 +308,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
                     )
 
                 self.jobs.start(
-                    operation, self.lifecycle_done, self.failed, self.message.setText
+                    operation, self.lifecycle_done, self.failed, self.set_message
                 )
             elif action == "convert":
                 self.convert_legacy(entry)
@@ -302,7 +316,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
     def lifecycle_done(self, path: Path) -> None:
         """Refresh after a verified archive or recoverable move."""
         self.set_busy()
-        self.message.setText(f"Saved {path}")
+        self.set_message(f"Saved {path}")
         self.library.refresh()
         if self._quitting:
             self.finish_quit()
@@ -333,12 +347,13 @@ class SessionsWindow(QtWidgets.QMainWindow):
             if not self._quitting:
                 self.open_review(archive)
 
-        self.jobs.start(operation, converted, self.failed, self.message.setText)
+        self.jobs.start(operation, converted, self.failed, self.set_message)
 
     def open_review(self, source: Path) -> None:
         """Open one source without any implicit hardware startup."""
         if self.runner is not None or self.busy:
             return
+        self.set_message("")
         self.pages.setCurrentWidget(self.review)
         self.review.load(source)
 
@@ -352,7 +367,7 @@ class SessionsWindow(QtWidgets.QMainWindow):
         event.ignore()
         self._quitting = True
         if self.busy:
-            self.message.setText("Waiting for the current operation before closing…")
+            self.set_message("Waiting for the current operation before closing…")
         elif self.runner is not None:
             self.close_session()
         elif self.pages.currentWidget() is self.review:

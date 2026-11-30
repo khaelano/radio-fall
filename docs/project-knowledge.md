@@ -29,6 +29,22 @@ snapshot/cache for replay. Their cache was retained during cleanup.
 Use the safe-prune utility to inspect eligible local cleanup candidates. See
 the [data layout](../data/README.md) and [dataset format](dataset-format.md).
 
+`DATASETS` in `02_preprocess` and `03_training` hold the participant sessions
+`khaelano` (4 November), `akmal` (9 November) and, since 1 December, `rafly`
+(30 November, `20261130T113448134833Z`), plus `continuous_non_fall`. Models
+and reports before 1 December predate `rafly`. Its cue timing changed during
+recording (countdown/recovery): 5/5 s for the 16 clear-floor trials, 3/5 s and
+then 1/3 s for the chair trials, and 1/3 s for all 88 falls, so timing is
+confounded with class within the session. A 1 s countdown gives the baselines
+no resting segment (FallDeFi needs 1 s, WiFall a 2 s window inside the
+countdown), and under the cue label rule a 2 s window centred on the action cue
+counts as a fall before the movement starts. Its signed-difference export, like
+the others, comes from the diagnostic `export_signed.py`. Held out (five seeds),
+`pcspec_gru` trained on the earlier sessions ranked `rafly` attempts at AUC
+0.897 with recall 0.80 at a calibrated false-positive rate of 0.22. Cutting the
+earlier sessions to 1/3 s left these unchanged, so they keep their full
+attempts ([report](reports/cue-timing-2026-12-01.md)).
+
 ## Prior research used as baselines
 
 Two published Wi-Fi CSI fall detectors are adapted as comparison points for
@@ -305,9 +321,10 @@ on their hardware and data, and are not reproduced here.
 - No production signal representation, causal filter, feature set, classifier,
   or decision threshold has been selected.
 - Scope: the detector is trained and used in one room setup; transfer between
-  rooms or receiver placements is not a research goal. All current sessions
-  were recorded in the same room with the same receiver positions (confirmed
-  by the collector; the manifests' `location` field is empty). Session
+  rooms or receiver placements is not a research goal. All current sessions,
+  `rafly` included, were recorded in the same room with the same receiver
+  positions (confirmed by the collector; the manifests' `location` field is
+  empty). Session
   holdouts therefore test a new day and participant in the same room.
 - Existing model results do not establish independent-session or
   participant-level generalization. Collection cues are not measured movement

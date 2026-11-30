@@ -43,7 +43,11 @@ the others, comes from the diagnostic `export_signed.py`. Held out (five seeds),
 `pcspec_gru` trained on the earlier sessions ranked `rafly` attempts at AUC
 0.897 with recall 0.80 at a calibrated false-positive rate of 0.22. Cutting the
 earlier sessions to 1/3 s left these unchanged, so they keep their full
-attempts ([report](reports/cue-timing-2026-12-01.md)).
+attempts ([report](reports/cue-timing-2026-12-01.md)). On the four-dataset
+random split, training with `rafly` raised the attempt AUC on its test attempts
+from 0.857 to 0.929 and on `khaelano` and `akmal` by about 0.04 (five seeds).
+A seed-45 candidate (`03_training/20261130T182329181419Z`) is exported but not
+published; the live bundle still predates `rafly`.
 
 ## Prior research used as baselines
 

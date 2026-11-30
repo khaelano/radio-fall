@@ -156,6 +156,43 @@ These scores are near the ceiling of a random split within one session, which
 is [confounded](generalization-2026-11-22.md) by the equipment-ordered
 protocol; they bound large effects only.
 
+## Training with `rafly`
+
+After `rafly` joined `DATASETS`, `02_preprocess` was rerun on all four
+datasets from the format-3 archives. The rebuilt window indices of `khaelano`,
+`akmal` and the continuous data equal the previous exports at every window
+length, and the published `pcspec_gru-4s` scored the 234 test windows shared
+with its own run within 1.2e-7 of its saved predictions, so the signals did
+not change.
+
+`pcspec_gru` was then trained with the published recipe on the seed-42 random
+attempt split of the four datasets, with and without `rafly`'s 138 training
+and 47 validation attempts (seeds 42–46). Both conditions score the same test
+windows: 46 `rafly` attempts (17 falls), 48 `khaelano`, 46 `akmal` and two
+continuous recordings. Adding `rafly` reshuffled the split, and the published
+model trained or validated on 77 of the 94 test attempts of the earlier
+sessions, so it is scored on `rafly` only.
+
+| Mean of 5 seeds | Without `rafly` | With `rafly` | Published (one run) |
+| --- | --- | --- | --- |
+| `rafly` attempt AUC | 0.857 | 0.929 | 0.880 |
+| `rafly` calibrated false-positive rate / recall | 0.216 / 0.728 | 0.214 / 0.893 | 0.201 / 0.747 |
+| `khaelano` attempt AUC | 0.910 | 0.948 | — |
+| `akmal` attempt AUC | 0.942 | 0.980 | — |
+| Idle windows at or above 0.5 | 0.9 % | 0.9 % | — |
+
+Paired per seed, the `rafly` attempt AUC rose by 0.05–0.12 in four seeds and
+fell by 0.006 in one; `khaelano` rose in all five (0.017–0.072) and `akmal` in
+four, by up to 0.105. The gain mixes more training data with a new
+participant, and these random-split scores are optimistic in absolute terms.
+
+The candidate for publication is seed 45 with `rafly`
+(`03_training/20261130T182329181419Z`), identical to that evaluation run. On
+the `rafly` test attempts it reached an attempt AUC of 0.951 and recall 0.92 at
+a calibrated false-positive rate of 0.22. Its ONNX head matched PyTorch within
+1.4e-6, also on the Rust front end's features. It was exported to the run's
+`not-published/` directory; `artifacts/model/pcspec_gru` is unchanged.
+
 ## Limits
 
 - One new participant and day. Every `rafly` fall used 1/3, so timing and
@@ -176,4 +213,7 @@ patched copies of `03_training`, and `compare_context.py` and
 `compare_rafly.py` score them (`compare_results*.txt`,
 `compare_rafly_results.txt`). The training runs are in its `training/`
 directory, outside `artifacts/notebooks/03_training/`, so that 04–06 do not
-select them.
+select them. The training comparison is in
+`artifacts/notebooks/diagnostics/20261201-rafly-training/`
+(`rafly_training.py evaluate|candidate`, `compare_training.py`,
+`compare_training_results.txt`).

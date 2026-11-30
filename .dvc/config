@@ -1,5 +1,5 @@
 [core]
-    remote = laptop-remote
+    remote = rtx
     autostage = true
 ['remote "local"']
     url = /home/fall-detector/dvcstore

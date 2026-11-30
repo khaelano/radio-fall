@@ -108,9 +108,9 @@ only from trusted sources), `predictions.json` (each held-out trace with its
 provenance, receivers used, target, prediction and events), and `report.json`
 (source fingerprints, settings, exclusion counts, split, threshold
 calibration, training events, SVM selection, held-out metrics, event
-detection, false alarms, versions and code hashes), written last. Git does not
-ignore `artifacts/baselines/falldefi/`; keep a run with
-`uv run dvc add artifacts/baselines/falldefi/<run>` and commit only the `.dvc` file.
+detection, false alarms, versions and code hashes), written last. To version the
+model, run `uv run --no-sync dvc add artifacts/baselines/falldefi/<run>` and commit
+the `.dvc` file and Git ignore entry. DVC excludes the predictions and report.
 
 ## Evaluation
 

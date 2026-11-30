@@ -6,10 +6,9 @@ needed:
 
 Run history, including metrics, splits, checkpoints, normalizers, and ONNX
 exports, lives under `artifacts/notebooks/<notebook-name>/<run-id>/`.
-The latest verified ONNX bundles are published separately to
-`artifacts/model/<model-name>/`. These directories are versioned independently
-with `artifacts/notebooks.dvc` and `artifacts/model.dvc`; their contents are
-excluded from Git. Recordings and reusable derived datasets remain in `data/`.
+Run history is generated locally. DVC tracks the latest verified ONNX bundles
+published to `artifacts/model/<model-name>/`. Recordings and derived datasets
+remain in `data/`. See the [data layout](../data/README.md) for the laptop sample.
 
 - `01_exploration.ipynb` explores session data and capture quality.
 - `01_01_amplitude_exp.ipynb` and `01_02_phase_exp.ipynb` compare amplitude
@@ -120,7 +119,7 @@ dimensions; outputs are fall logits. Preprocessing and normalization are not emb
 graphs. The cell verifies batch sizes 1 and 2 against PyTorch before publishing
 each model. Set `ONNX_RUN` to an earlier `artifacts/notebooks/03_training/<run-id>/`
 to export its matching model bundle. Refresh model versions with
-`uv run dvc add artifacts/notebooks artifacts/model` after training/exporting.
+`uv run --no-sync dvc add artifacts/model` after training and exporting.
 Export uses `dynamo=True` (the `torch.export`-based exporter), opset 18, and
 embedded weights. The `train` extra includes ONNX Script for this exporter.
 

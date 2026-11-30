@@ -31,13 +31,17 @@ the Rust part is compiled during installation. Choose what to install:
 
 `uv sync` installs exactly the extras you list, so name all of them each time.
 
-Recordings and trained models are stored with DVC, not Git. With access to the
-project's DVC remote, fetch what you need:
+The `rtx` DVC remote stores the full recording dataset and trained models.
+On a laptop, pull the sample used by the notebooks:
 
 ```sh
-uv run dvc pull artifacts/model.dvc   # trained models, needed for detection
-uv run dvc pull data/raw.dvc          # recorded sessions
+uv run --no-sync dvc pull -r rtx data/raw/sessions/20261109T131546367822Z.zip
+uv run --no-sync dvc pull -r rtx artifacts/model.dvc
 ```
+
+On RTX, pull all current sessions with
+`uv run --no-sync dvc pull -r local data/raw.dvc`. See the
+[data layout](data/README.md) for preserved originals and generated data.
 
 ## Use it
 

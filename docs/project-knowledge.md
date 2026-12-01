@@ -49,6 +49,23 @@ from 0.857 to 0.929 and on `khaelano` and `akmal` by about 0.04 (five seeds).
 A seed-45 candidate (`03_training/20261130T182329181419Z`) is exported but not
 published; the live bundle still predates `rafly`.
 
+`arifki` (1 December, `20261201T073526508254Z`) joined `DATASETS` the same
+day. It used the same receivers, radio profile and gateway settings as `rafly`.
+Of 255 attempts, 232 were accepted: 88 falls and 144 non-falls, the same
+activity mix as `rafly`. Timing was 1.5/3 s for trials 1–52 (the 16
+clear-floor trials and 36 chair trials) and 1/3 s for the other 92 chair trials
+and all 88 falls, so the `rafly` caveats on the 1 s countdown apply and timing
+is again confounded with class. The action cue median was 4.08 s for falls and
+3.75 s for non-falls. The log holds more radio interruptions than `rafly`
+(reference failures, receiver dropouts, gateway control timeouts), but none
+falls inside an accepted attempt, and receiver coverage matches `rafly` (median
+0.82 of the nominal 120 Hz). Its 4 s export has 361 non-fall and 188 fall
+windows. At 6 s, 85 of 88 falls and 139 of 144 non-falls keep a window: an
+attempt of about 8 s has one 6 s candidate, and the attempt-start bound drops
+it when the first sample lies up to 1 ms before the cue, as for about 5 % of
+segments in every session. Adding `arifki` reshuffled the seed-42 random
+attempt split of all datasets. No model or report includes `arifki` yet.
+
 ## Prior research used as baselines
 
 Two published Wi-Fi CSI fall detectors are adapted as comparison points for
@@ -340,10 +357,10 @@ on their hardware and data, and are not reproduced here.
   or decision threshold has been selected.
 - Scope: the detector is trained and used in one room setup; transfer between
   rooms or receiver placements is not a research goal. All current sessions,
-  `rafly` included, were recorded in the same room with the same receiver
-  positions (confirmed by the collector; the manifests' `location` field is
-  empty). Session
-  holdouts therefore test a new day and participant in the same room.
+  `rafly` and `arifki` included, were recorded in the same room with the same
+  receiver positions (confirmed by the collector; the manifests' `location`
+  field is empty). Session holdouts therefore test a new day and participant
+  in the same room.
 - Existing model results do not establish independent-session or
   participant-level generalization. Collection cues are not measured movement
   onset times.

@@ -313,6 +313,20 @@ on their hardware and data, and are not reproduced here.
   Both 96 Hz and 120 Hz exports remain current; version-1 exports are retired.
   Notebooks must record dataset versions, split policy, and seeds. See
   [amplitude preprocessing](amplitude-preprocessing.md) and the notebook index.
+- **Camera comparison (1 December):** `analysis/camera/` reads video frames
+  by host read-completion time and turns pose results into a table.
+  `07_camera_pose` (needs the `pose` extra) runs YOLO11x-pose on the two video
+  sessions, `khaelano` and `rafly`, and trains pose sequence models on the
+  default export's windows and the `03_training` split. The removed threshold
+  rules are replaced. The camera stood differently in the two sessions, so each
+  holdout changes participant, day and view together. At 4 s with burst labels
+  (five seeds), `pose_tcn` reached attempt AUC 0.972 on `rafly`, where the
+  fallen person stays in frame, against 0.874 for `pcspec_gru` trained on the
+  same session. On `khaelano`, where the person leaves the frame after the
+  fall, it reached 0.855 against 0.914. Single cues (height/width change,
+  downward speed) reached 0.92/0.88 and 0.71/0.63. Validation within the
+  training session cannot choose the camera configuration, and no video exists
+  for idle recordings ([report](reports/camera-pose-2026-12-01.md)).
 - **Detection:** `csi-live` can score four-receiver windows with exported
   experimental models, trained on two participants' sessions and one hour of
   continuous non-fall data from one room. Continuous accuracy, false alarms per

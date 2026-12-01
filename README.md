@@ -28,6 +28,7 @@ the Rust part is compiled during installation. Choose what to install:
 | use the three commands | `uv sync --extra radio` |
 | also detect falls live | `uv sync --extra radio --extra detect` |
 | also run the analysis notebooks (NVIDIA GPU) | `uv sync --extra analysis --extra radio --extra cuda` |
+| also run the camera comparison (`07_camera_pose`) | `uv sync --extra analysis --extra radio --extra cuda --extra pose` |
 
 `uv sync` installs exactly the extras you list, so name all of them each time.
 

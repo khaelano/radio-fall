@@ -44,7 +44,8 @@ that AGENTS.md does not cover.
   top-level package must be registered there. Details are in `src/fall_detection/README.md`.
 - `analysis/` holds `preprocessing/` (shared amplitude kernels), `sequence/`
   (our approach, driven by notebooks), `baselines/` (WiFall, FallDeFi
-  adaptations) and `diagnostics/`. Model definitions, labels and training
+  adaptations), `camera/` (video frames and poses for the camera comparison,
+  `07_camera_pose`) and `diagnostics/`. Model definitions, labels and training
   procedures live in `notebooks/latest/` (02 preprocess → 03 training → 04/05
   baselines → 06 comparison). They are not in `src/`.
 - Recordings: the gateway journal under

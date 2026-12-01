@@ -24,11 +24,12 @@ the dependency order up:
   project package.
 - `recording/`: event log, replay, collection engine, plan editing, radio and
   camera adapters, archive lifecycle and review. Imports `protocol` and `radio`.
-- `analysis/`: shared data access (`session_frames.py`) and four groups:
+- `analysis/`: shared data access (`session_frames.py`) and five groups:
   `preprocessing/` (shared amplitude kernels and loading), `sequence/` (our
   sequence approach: alignment, difference transforms, export and training
   inputs, driven by the notebooks), `baselines/` (adaptations of prior
-  research: WiFall, FallDeFi) and `diagnostics/`. Imports `protocol`, `radio`
+  research: WiFall, FallDeFi), `camera/` (video frames by host time and pose
+  tables for the camera comparison in `07_camera_pose`) and `diagnostics/`. Imports `protocol`, `radio`
   and `recording`.
 
 `tests/test_architecture.py` enforces this order (`ALLOWED_DEPENDENCIES`);

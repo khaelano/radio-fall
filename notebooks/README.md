@@ -93,6 +93,20 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
   seeds 42–45) and on the published bundles' random split. It trains nothing
   and writes figures and tables to the Git-ignored `docs/figures/evaluation/`
   ([report](../docs/reports/pcspec-cnn-metrics-2026-11-27.md)).
+- `07_camera_pose.ipynb` is the camera comparison. It runs YOLO11x-pose on
+  every video frame of the `khaelano` and `rafly` attempts, the two sessions
+  recorded with video, and caches the poses in
+  `data/processed/camera_pose/<dataset>/`. It keeps one tracked person per
+  frame and resamples the default CSI export's windows at 15 Hz into 62
+  per-window normalised pose features. Then it trains `pose_gru` and
+  `pose_tcn` on the `03_training` split with one session held out, with cue
+  or burst labels, 2, 4 and 6 s windows and seeds 42–46. Scoring uses the CSI
+  reports' attempt AUC, action-cue window AUC and calibrated rates, beside two
+  single-cue threshold scores. The matched `pcspec_gru` runs of
+  `artifacts/notebooks/diagnostics/20261201-camera-comparison/csi_runs.py`
+  are checked against the same test windows and scored the same way. It needs
+  the `pose` extra:
+  `uv sync --extra analysis --extra radio --extra cuda --extra pose`.
 
 `SAMPLE = True` in `02_preprocess` and `03_training` limits a run to the Akmal
 session (9 November 13:15) and, in training, to 2 s windows with automatic

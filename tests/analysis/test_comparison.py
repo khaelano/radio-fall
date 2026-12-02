@@ -249,3 +249,35 @@ def test_phase_window_auc_drops_still_windows():
         "action_window_auc": 0.0,
         "action_windows": 2,
     }
+
+
+def test_phase_window_auc_labels_leave_out_standing_and_continuous():
+    split = pl.DataFrame(
+        {
+            "group": ["s::f", "s::t", "s::d", "e::x"],
+            "segment_id": ["0", "0", "0", "0"],
+            "start": [0, 0, 0, 0],
+            "duration": [2, 2, 2, 2],
+            "center_phase": ["action"] * 4,
+        }
+    )
+    predictions = pl.DataFrame(
+        {
+            "dataset": ["d", "d", "stand_d", "empty_room"],
+            "group": ["s::f", "s::t", "s::d", "e::x"],
+            "segment_id": ["0", "0", "0", "0"],
+            "activity_label": ["walk_to_fall", "walk_to_sit", "stand", "non_fall"],
+            "start": [0, 0, 0, 0],
+            "stop": [8, 8, 8, 8],
+            "target": [1, 0, 0, 0],
+            "probability": [0.6, 0.7, 0.1, 0.9],
+        }
+    )
+    result = phase_window_auc(predictions, split, duration=2)
+    # Standing still counts among cued windows but is not a transition; the
+    # empty room is continuous data and counts nowhere.
+    assert result == {
+        "window_auc": 0.5,
+        "action_window_auc": 0.0,
+        "action_windows": 2,
+    }

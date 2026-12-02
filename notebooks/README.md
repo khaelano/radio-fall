@@ -70,7 +70,9 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
   `HELD_OUT_SESSION` tests on every attempt of one dataset, or of a tuple such
   as `("akmal", "continuous_non_fall")`, instead
   of a random attempt share (`hold_out_dataset`); such runs are evaluation runs
-  and are not copied to `artifacts/model/` either. Datasets in `KEEP_SPLIT`
+  and are not copied to `artifacts/model/` either. A participant's standing
+  session goes with their main session, as in `("akmal", "stand_akmal")`, or
+  the participant is not unseen. Datasets in `KEEP_SPLIT`
   (default `continuous_non_fall`) keep their random split in a holdout;
   `KEEP_SPLIT = ()` moves their test attempts into training. 04–06 select
   the 03 run by both settings. Prefer it for comparisons:

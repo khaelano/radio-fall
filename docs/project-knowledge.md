@@ -79,8 +79,8 @@ unchanged), which mixes a new participant with more data. No published model
 includes `arifki` ([report](reports/arifki-evaluation-2026-12-02.md)).
 
 Four sessions of 2 December joined `DATASETS` the same day, recorded with the
-receivers, radio profile and gateway settings of `rafly` and `arifki`. The
-collector has not yet confirmed the room and receiver positions for them.
+receivers, radio profile and gateway settings of `rafly` and `arifki`, in the
+same room with the same receiver positions (confirmed by the collector).
 `empty_room` (`20261202T072431304987Z`, continuous protocol, participant
 `none`, no mattress) holds 30 segments of 60 s. Its review
 (`data/annotations/`) excludes segment 1, following the operator's note in the
@@ -412,10 +412,10 @@ on their hardware and data, and are not reproduced here.
 - No production signal representation, causal filter, feature set, classifier,
   or decision threshold has been selected.
 - Scope: the detector is trained and used in one room setup; transfer between
-  rooms or receiver placements is not a research goal. All sessions up to
-  `arifki` were recorded in the same room with the same receiver positions
-  (confirmed by the collector; the manifests' `location` field is empty); the
-  2 December sessions are not yet confirmed. Session holdouts therefore test a
+  rooms or receiver placements is not a research goal. All current sessions,
+  the 2 December empty-room and standing sessions included, were recorded in
+  the same room with the same receiver positions (confirmed by the collector;
+  the manifests' `location` field is empty). Session holdouts therefore test a
   new day and participant in the same room.
 - Existing model results do not establish independent-session or
   participant-level generalization. Collection cues are not measured movement

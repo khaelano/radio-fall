@@ -5,3 +5,4 @@
 /experiments/viewer
 
 /experiments/sessions-rewrite-check/
+/annotations/*/.review.lock

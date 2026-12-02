@@ -37,7 +37,11 @@ recording (countdown/recovery): 5/5 s for the 16 clear-floor trials, 3/5 s and
 then 1/3 s for the chair trials, and 1/3 s for all 88 falls, so timing is
 confounded with class within the session. A 1 s countdown gives the baselines
 no resting segment (FallDeFi needs 1 s, WiFall a 2 s window inside the
-countdown), and under the cue label rule a 2 s window centred on the action cue
+countdown) and FallDeFi no trace: its 1 s lead-in before the action cue starts
+before the attempt's first packet, so it kept no `rafly` fall and 5 of 88
+`arifki` falls, and the baselines cannot be scored on these two holdouts
+([report](reports/arifki-evaluation-2026-12-02.md#baselines)). Under the cue
+label rule a 2 s window centred on the action cue
 counts as a fall before the movement starts. Its signed-difference export, like
 the others, comes from the diagnostic `export_signed.py`. Held out (five seeds),
 `pcspec_gru` trained on the earlier sessions ranked `rafly` attempts at AUC
@@ -64,7 +68,15 @@ windows. At 6 s, 85 of 88 falls and 139 of 144 non-falls keep a window: an
 attempt of about 8 s has one 6 s candidate, and the attempt-start bound drops
 it when the first sample lies up to 1 ms before the cue, as for about 5 % of
 segments in every session. Adding `arifki` reshuffled the seed-42 random
-attempt split of all datasets. No model or report includes `arifki` yet.
+attempt split of all datasets. Held out (five seeds), `pcspec_gru` ranked
+`arifki` attempts at AUC 0.940 at 6 s and 0.913 with the published 4 s recipe,
+with recall 0.93 and 0.88 at a calibrated false-positive rate of 0.23–0.24.
+The other models reached at most 0.76 (`tiny_tcn1`, 6 s), and the 4 s live
+recipes of `tiny_tcn1` and `tonepool_tcn` 0.66 and 0.58. Adding `arifki` to
+training raised `pcspec_gru`'s attempt AUC on the `khaelano`, `akmal` and
+`rafly` holdouts by 0.019–0.043 (14 of 15 paired seeds higher, one
+unchanged), which mixes a new participant with more data. No published model
+includes `arifki` ([report](reports/arifki-evaluation-2026-12-02.md)).
 
 ## Prior research used as baselines
 
@@ -157,6 +169,8 @@ on their hardware and data, and are not reproduced here.
   participant sessions it kept attempt balanced accuracy 0.68–0.71, with
   false-positive rates of 0.42–0.45 driven by sit/stand transitions; it scored
   79–91 % of test attempts ([generalization report](reports/generalization-2026-11-22.md)).
+  Attempts with a 1 s countdown (most of `rafly` and `arifki`) get no trace
+  ([report](reports/arifki-evaluation-2026-12-02.md#baselines)).
   Unverified: other rooms, participants and continuous monitoring. See the
   [implementation guide](baselines/falldefi.md).
 - **Receiver gap schedule (measured 22 November on the 9 November 13:15

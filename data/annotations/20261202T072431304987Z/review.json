@@ -1,0 +1,77 @@
+{
+  "attempts": {
+    "trials/001_activity/attempt_202": {
+      "inclusion": "exclude",
+      "notes": "Operator note during recording: omit this segment.",
+      "quality": "bad"
+    },
+    "trials/014_activity/attempt_01": {
+      "inclusion": "exclude",
+      "notes": "People entered the room (collector, 2 December).",
+      "quality": "bad"
+    },
+    "trials/015_activity/attempt_753": {
+      "inclusion": "exclude",
+      "notes": "People entered the room (collector, 2 December).",
+      "quality": "bad"
+    }
+  },
+  "history": [
+    {
+      "changes": [
+        {
+          "new": "exclude",
+          "old": "unreviewed",
+          "path": "attempts/trials/001_activity/attempt_202/inclusion"
+        },
+        {
+          "new": "Operator note during recording: omit this segment.",
+          "old": null,
+          "path": "attempts/trials/001_activity/attempt_202/notes"
+        },
+        {
+          "new": "bad",
+          "old": "unreviewed",
+          "path": "attempts/trials/001_activity/attempt_202/quality"
+        },
+        {
+          "new": "exclude",
+          "old": "unreviewed",
+          "path": "attempts/trials/014_activity/attempt_01/inclusion"
+        },
+        {
+          "new": "People entered the room (collector, 2 December).",
+          "old": null,
+          "path": "attempts/trials/014_activity/attempt_01/notes"
+        },
+        {
+          "new": "bad",
+          "old": "unreviewed",
+          "path": "attempts/trials/014_activity/attempt_01/quality"
+        },
+        {
+          "new": "exclude",
+          "old": "unreviewed",
+          "path": "attempts/trials/015_activity/attempt_753/inclusion"
+        },
+        {
+          "new": "People entered the room (collector, 2 December).",
+          "old": null,
+          "path": "attempts/trials/015_activity/attempt_753/notes"
+        },
+        {
+          "new": "bad",
+          "old": "unreviewed",
+          "path": "attempts/trials/015_activity/attempt_753/quality"
+        }
+      ],
+      "revision": 1,
+      "saved_at_utc": "2026-12-02T09:38:29.132949+00:00"
+    }
+  ],
+  "metadata": {},
+  "revision": 1,
+  "schema_version": 2,
+  "session_id": "20261202T072431304987Z",
+  "updated_at_utc": "2026-12-02T09:38:29.132949+00:00"
+}

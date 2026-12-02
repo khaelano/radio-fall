@@ -78,6 +78,48 @@ training raised `pcspec_gru`'s attempt AUC on the `khaelano`, `akmal` and
 unchanged), which mixes a new participant with more data. No published model
 includes `arifki` ([report](reports/arifki-evaluation-2026-12-02.md)).
 
+Four sessions of 2 December joined `DATASETS` the same day, recorded with the
+receivers, radio profile and gateway settings of `rafly` and `arifki`. The
+collector has not yet confirmed the room and receiver positions for them.
+`empty_room` (`20261202T072431304987Z`, continuous protocol, participant
+`none`, no mattress) holds 30 segments of 60 s. Its review
+(`data/annotations/`) excludes segment 1, following the operator's note in the
+log, and segments 14 and 15, around a stretch in which people entered the
+room. In that stretch and in the first 2 minutes the operator aborted 952
+attempts of a median 0.23 s; the collector does not debounce Abort, so every
+press logged an attempt. No radio interruption falls inside the 27 remaining
+minutes, but `rx-3` delivered under 70 % of its expected frames in five of
+them (lowest 56 %). The `empty_room` 4 s export has 756 windows, all centred
+in the action phase. `stand_khaelano` (participant id `lano`), `stand_akmal` and
+`stand_rafly` (`20261202T085635556978Z`, `…090017968370Z`, `…090923757467Z`)
+follow the in-app protocol `stand_simple`: 8 trials of standing still for 8 s
+after a 3 s countdown, with 3 s recovery, two facing each of front, left, back
+and right. The direction is only in the scenario title; every
+`start_direction` attribute says `front`. `rx-3` dropouts made `lano` repeat
+trial 4 twice; every other trial was accepted at its first attempt. The
+participants moved into position during the countdown (confirmed by the
+collector). Over all 8 trials each, the `02_preprocess` motion envelope
+exceeded the empty room's 99th percentile in about 1 % of action-cue samples
+for all three, the empty room's own rate, but in 5.2 % (`lano`), 3.8 %
+(`akmal`) and 1.2 % (`rafly`) of countdown samples; `rafly` moved more in the
+recovery (1.8 %). `02_preprocess` therefore keeps only standing windows that
+lie wholly inside the 8 s action cue: 6, 2 and 1 per trial at 2, 4 and 6 s.
+The quiet-floor variant takes the standing sessions' floor from the action cue
+too, and `empty_room`'s from `stand_khaelano`. `stand` is a non-fall label but
+not a transition: the action-cue metrics (`_is_hard_negative` in
+`03_training`, `phase_window_auc`) keep only `<start>_to_<end>` non-falls and
+drop continuous data by its `non_fall` label. A participant holdout must
+include the participant's standing session, for example
+`("akmal", "stand_akmal")`. The new sessions reshuffled the seed-42 random
+attempt split (`continuous_non_fall` now 7/2/3 attempts for
+training/validation/test). Before the action-cue rule, a `pcspec_gru` check
+run on that split flagged standing windows that started in the countdown or
+ended in the recovery (4 of 6 test attempts at 2 s, 2 at 4 s). With the rule
+(model seed 42, cue labels, 2/4/6 s, `03_training/20261202T105218333817Z`, not
+published), no window of the 6 test `empty_room` segments or the 6 standing
+test attempts reached 0.5 (highest 0.31 and 0.20, both at 2 s). No published
+model includes them.
+
 ## Prior research used as baselines
 
 Two published Wi-Fi CSI fall detectors are adapted as comparison points for
@@ -370,11 +412,11 @@ on their hardware and data, and are not reproduced here.
 - No production signal representation, causal filter, feature set, classifier,
   or decision threshold has been selected.
 - Scope: the detector is trained and used in one room setup; transfer between
-  rooms or receiver placements is not a research goal. All current sessions,
-  `rafly` and `arifki` included, were recorded in the same room with the same
-  receiver positions (confirmed by the collector; the manifests' `location`
-  field is empty). Session holdouts therefore test a new day and participant
-  in the same room.
+  rooms or receiver placements is not a research goal. All sessions up to
+  `arifki` were recorded in the same room with the same receiver positions
+  (confirmed by the collector; the manifests' `location` field is empty); the
+  2 December sessions are not yet confirmed. Session holdouts therefore test a
+  new day and participant in the same room.
 - Existing model results do not establish independent-session or
   participant-level generalization. Collection cues are not measured movement
   onset times.

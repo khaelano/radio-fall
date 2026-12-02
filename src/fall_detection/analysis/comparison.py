@@ -464,13 +464,14 @@ def phase_window_auc(
 
     Non-fall attempts keep their still ``preparation`` and ``resting``
     windows, which a motion detector separates from falls easily. Windows
-    centred in the action cue leave falls against posture transitions.
-    Continuous recordings are excluded.
+    centred in the action cue leave falls against posture transitions
+    (``<start>_to_<end>`` labels); standing still is not a transition.
+    Continuous recordings (``non_fall`` label) are excluded.
 
     Args:
         predictions: Test windows with ``dataset``, ``group``, ``start``,
             ``stop``, ``target``, ``probability`` and, in newer runs,
-            ``segment_id``.
+            ``segment_id`` and ``activity_label``.
         split: The run's ``window_split.parquet`` with ``center_phase``.
         duration: Window length of these predictions in seconds.
 
@@ -479,8 +480,15 @@ def phase_window_auc(
         windows; an AUC is None when a class is missing. Without
         ``segment_id``, windows are matched on attempt, start and stop, and
         windows whose match is ambiguous are left out of the action subset.
+        Without ``activity_label`` (older runs), only ``continuous_non_fall``
+        is excluded and every action-cue window is kept.
     """
-    cued = predictions.filter(pl.col("dataset") != "continuous_non_fall")
+    labelled = "activity_label" in predictions.columns
+    cued = predictions.filter(
+        pl.col("activity_label") != "non_fall"
+        if labelled
+        else pl.col("dataset") != "continuous_non_fall"
+    )
     phases = split.filter(pl.col("duration") == duration)
     keys = (
         ["group", "segment_id", "start"]
@@ -494,6 +502,10 @@ def phase_window_auc(
         unique.filter(pl.col("matches") == 1).drop("matches"), on=keys, how="left"
     )
     action = phased.filter(pl.col("center_phase") == "action")
+    if labelled:
+        action = action.filter(
+            (pl.col("target") == 1) | pl.col("activity_label").str.contains("_to_")
+        )
 
     def auc(frame: pl.DataFrame) -> float | None:
         if frame["target"].n_unique() < 2:

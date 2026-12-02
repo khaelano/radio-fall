@@ -23,9 +23,22 @@ uv run --no-sync dvc pull -r local data/raw.dvc
 ```
 
 Pull `data/old_raw.dvc` for migration checks that need the original recordings.
-After sealing new recordings on a laptop with a partial dataset, refresh
-`data/raw.dvc` from a checkout that has every tracked archive and the new
-recordings. DVC snapshots the files present when you run `dvc add data/raw`.
+
+To track a sealed recording, `git pull` first, then add only its archive and
+push:
+
+```sh
+uv run --no-sync dvc add data/raw/sessions/<id>.zip
+uv run --no-sync dvc push -r rtx data/raw.dvc
+git commit data/raw.dvc -m "chore(data): track session <id>"
+```
+
+DVC adds the archive to the tracked `data/raw` directory and keeps the
+archives this checkout does not hold, so a laptop needs only its new
+recordings. Do not run `dvc add data/raw` on a partial checkout: it records
+only the files present and drops the rest from `data/raw.dvc`. If
+`data/raw.dvc` conflicts on pull, keep the remote version and add the archive
+again.
 
 DVC also tracks selected raw engineering captures, published model bundles in
 `artifacts/model/`, and retained baseline model files. Frame tables, processed

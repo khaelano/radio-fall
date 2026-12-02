@@ -42,7 +42,8 @@ uv run --no-sync dvc pull -r rtx artifacts/model.dvc
 
 On RTX, pull all current sessions with
 `uv run --no-sync dvc pull -r local data/raw.dvc`. See the
-[data layout](data/README.md) for preserved originals and generated data.
+[data layout](data/README.md) for tracking new recordings from a laptop,
+preserved originals and generated data.
 
 ## Use it
 

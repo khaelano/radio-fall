@@ -117,8 +117,17 @@ run on that split flagged standing windows that started in the countdown or
 ended in the recovery (4 of 6 test attempts at 2 s, 2 at 4 s). With the rule
 (model seed 42, cue labels, 2/4/6 s, `03_training/20261202T105218333817Z`, not
 published), no window of the 6 test `empty_room` segments or the 6 standing
-test attempts reached 0.5 (highest 0.31 and 0.20, both at 2 s). No published
-model includes them.
+test attempts reached 0.5 (highest 0.31 and 0.20, both at 2 s). On the four
+participant holdouts (`pcspec_gru`, published 4 s recipe, five seeds),
+training with the four sessions changed the attempt AUC by −0.012 to +0.016
+per fold (11 of 20 paired seeds higher; only `arifki` higher in all five).
+Reshuffling the split had moved the same holdouts by up to 0.024. In neither
+condition did a window of a held-out participant standing still, of the empty
+room or of the continuous test share reach 0.5. Scored over whole standing
+trials, the countdown alarmed at 0.5 in 38–53 % of `khaelano`'s and `akmal`'s
+trials and in none of `rafly`'s, who hardly moved in it; the standing data did
+not lower this. No published model includes the four sessions
+([report](reports/static-sessions-2026-12-02.md)).
 
 ## Prior research used as baselines
 
@@ -525,6 +534,15 @@ on their hardware and data, and are not reproduced here.
   0.83–0.93 on `akmal`, 0.02–0.07 on `khaelano`). The floor moved about 0.1 dB
   within a recording. `pcspec_gru` stays without it
   ([quiet-floor report](reports/pcspec-quiet-floor-2026-11-26.md)).
+- Which training data would stop `pcspec_gru` from taking brisk movement for a
+  fall? Over 40 holdout runs of 2 December, held-out non-falls that involve
+  walking reached 0.5 in 35–41 % of attempts, against 10–15 % for sitting down
+  or standing up in place. Moving into position before standing still alarmed
+  in 38–53 % of two participants' trials. The model reads only amplitude
+  change, and the training data hold no running, hurrying or turning as
+  non-falls. Whether the standing sessions' countdown windows, or recordings of
+  such movements, lower these rates is untested
+  ([report](reports/static-sessions-2026-12-02.md)).
 - How should collection separate falls from setup, for example non-fall
   activity with the mattress in place or interleaved trial order?
 - How should irregular timestamps and packet loss shape model windows?

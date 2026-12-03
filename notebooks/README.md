@@ -110,6 +110,18 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
   the `pose` extra:
   `uv sync --extra analysis --extra radio --extra cuda --extra pose`.
 
+Figures that compare the datasets, without running an experiment, live in
+`visualization/`. `01_comparison.ipynb` stacks heatmaps of 6 s windows of an
+empty room, a person standing still, a non-fall (`walk_to_sit`) and a fall
+(`walk_to_fall`), one participant for the last three. Each heatmap merges the
+245 subcarriers of the four receivers into one panel. The notebook draws the raw
+amplitude and the Hampel-filtered amplitude on one colour scale, then the raw
+amplitude relative to each subcarrier's median in decibels, then the signed
+difference between adjacent samples of the raw and of the filtered amplitude,
+the latter checked against the `120hz-signed_difference` export. It reads the 120 Hz arrays staged by
+`02_preprocess`, trains nothing and writes PNG and SVG files to the Git-ignored
+`docs/figures/comparison/`.
+
 `SAMPLE = True` in `02_preprocess` and `03_training` limits a run to the Akmal
 session (9 November 13:15) and, in training, to 2 s windows with automatic
 device choice, so the chain 02 → 06 can be smoke-tested on a laptop. Set it to

@@ -72,7 +72,8 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
   of a random attempt share (`hold_out_dataset`); such runs are evaluation runs
   and are not copied to `artifacts/model/` either. A participant's standing
   session goes with their main session, as in `("akmal", "stand_akmal")`, or
-  the participant is not unseen. Datasets in `KEEP_SPLIT`
+  the participant is not unseen; `random_activity` holds `khaelano`, `akmal`
+  and `rafly` at once and goes with each of them. Datasets in `KEEP_SPLIT`
   (default `continuous_non_fall`) keep their random split in a holdout;
   `KEEP_SPLIT = ()` moves their test attempts into training. 04–06 select
   the 03 run by both settings. Prefer it for comparisons:

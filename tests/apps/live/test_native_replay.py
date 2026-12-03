@@ -1,5 +1,6 @@
 """Replay a recorded native capture through the Rust detector and check inputs."""
 
+import itertools
 import json
 import time
 from pathlib import Path
@@ -17,15 +18,15 @@ NORMALIZERS = {
     "cnn-4s": "cnn/normalizer-4s.npz",
     "tonepool_tcn-4s": "tonepool_tcn/normalizer-4s.npz",
     "tiny_tcn1-4s": "tiny_tcn1/normalizer-4s.npz",
-    "pcspec_gru-4s": "pcspec_gru/normalizer-4s.npz",
+    "pcspec_gru-6s": "pcspec_gru/normalizer-6s.npz",
 }
 # Models that read the signed difference instead of the default representation.
-SIGNED = {"pcspec_gru-4s"}
+SIGNED = {"pcspec_gru-6s"}
 # Models whose Rust logits are checked against ONNX Runtime on the same inputs.
-CHECKED_LOGITS = ("tonepool_tcn-4s", "tiny_tcn1-4s", "pcspec_gru-4s")
+CHECKED_LOGITS = ("tonepool_tcn-4s", "tiny_tcn1-4s", "pcspec_gru-6s")
 # Models whose ONNX head reads the principal-component spectrum front end's
 # frame features, recomputed here from the saved window.
-FRONT_END = {"pcspec_gru-4s"}
+FRONT_END = {"pcspec_gru-6s"}
 
 
 def _offline_inputs(
@@ -163,20 +164,27 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
     index = [
         json.loads(line) for line in (output / "inputs.jsonl").read_text().splitlines()
     ]
-    tensors = np.fromfile(output / "inputs.f32", dtype="<f4").reshape(-1, 480, 1964)
+    # Saved windows are [frames, 1964] each, with frames per entry (4 s and 6 s).
+    flat = np.fromfile(output / "inputs.f32", dtype="<f4")
+    bounds = np.cumsum([0] + [entry["frames"] * 1964 for entry in index])
+    assert bounds[-1] == flat.size
+    tensors = [
+        flat[begin:end].reshape(-1, 1964) for begin, end in itertools.pairwise(bounds)
+    ]
     # Under load a newer window can replace a pending one before inference.
-    assert len(index) == len(tensors) >= len(rows)
+    assert len(index) >= len(rows)
     for entry, native in zip(index, tensors):
+        frames = entry["frames"]
         start = (entry["first_sequence"] - anchor) % 2**32 - lowest
         source = signed if entry["model_id"] in SIGNED else signal
-        values = source[start : start + 480]
+        values = source[start : start + frames]
         mask = np.isfinite(values)
         reference = np.concatenate(
             (
                 normalizers[entry["model_id"]].transform(
                     np.where(mask, values, 0), mask
                 ),
-                presence[start : start + 480].astype(np.float32),
+                presence[start : start + frames].astype(np.float32),
             ),
             axis=-1,
         )
@@ -188,10 +196,10 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
     from fall_detection._radio_native import PcSpectrumFrontEnd
 
     ort = pytest.importorskip("onnxruntime")
-    front_end = PcSpectrumFrontEnd(480)
+    front_ends = {}
     sessions = {
         model: ort.InferenceSession(
-            str(MODELS / f"{model[: -len('-4s')]}/{model}.onnx"),
+            str(MODELS / model.rsplit("-", 1)[0] / f"{model}.onnx"),
             providers=["CPUExecutionProvider"],
         )
         for model in CHECKED_LOGITS
@@ -208,6 +216,9 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
             session = sessions[entry["model_id"]]
             onnx_input = native
             if entry["model_id"] in FRONT_END:
+                front_end = front_ends.setdefault(
+                    len(native), PcSpectrumFrontEnd(len(native))
+                )
                 raw, _, _ = front_end.features(np.ascontiguousarray(native).tobytes())
                 onnx_input = np.frombuffer(raw, np.float32).reshape(-1, 65)
             expected = session.run(["fall_logit"], {"input": onnx_input[None]})[0][0]

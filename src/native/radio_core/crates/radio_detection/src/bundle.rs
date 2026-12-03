@@ -258,7 +258,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../artifacts/model");
         for family in FAMILIES {
             let exports = inspect_exports(&root.join(family.name)).unwrap();
-            // Newer families publish only their 4 s models so far.
+            // Newer families publish one model each so far (pcspec_gru at 6 s).
             assert_eq!(
                 exports.len(),
                 if ["tonepool_tcn", "tiny_tcn1", "pcspec_gru"].contains(&family.name) {
@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(family_of("tonepool_tcn-4s").unwrap().main_operator, "Conv");
         assert_eq!(family_of("tiny_tcn1-4s").unwrap().main_operator, "Conv");
         assert_eq!(family_of("gru-6s").unwrap().main_operator, "GRU");
-        let pcspec = family_of("pcspec_gru-4s").unwrap();
+        let pcspec = family_of("pcspec_gru-6s").unwrap();
         assert!(pcspec.front_end);
         assert_eq!(pcspec.representation, Representation::SignedDifference);
         assert!(family_of("tonepool_tcn").is_none());

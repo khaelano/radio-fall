@@ -30,9 +30,9 @@ MODELS = (
     "tonepool_tcn-4s",
     "tiny_tcn1-4s",
     # Rust principal-component spectrum front end, then an ONNX GRU head.
-    "pcspec_gru-4s",
+    "pcspec_gru-6s",
 )
-DEFAULT_MODELS = ("pcspec_gru-4s",)
+DEFAULT_MODELS = ("pcspec_gru-6s",)
 DETECTOR_OUTPUT_ROOT = Path("data/experiments/detector")
 DETECT_EXTRA_HINT = "install the detect extra: uv sync --extra radio --extra detect"
 

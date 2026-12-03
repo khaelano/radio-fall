@@ -331,8 +331,18 @@ on their hardware and data, and are not reproduced here.
   bit, its live logits equalled ONNX Runtime exactly and the float64 checkpoint
   to 3.1e-6, and the head passed the WebGPU placement rule; calibrations made
   for the earlier bundle are refused
-  ([report](reports/live-pcspec-2026-12-03.md)). The recorded sessions have
-  not been replayed through the detector with either bundle.
+  ([report](reports/live-pcspec-2026-12-03.md)). Since the evening of
+  3 December the bundle and default is `pcspec_gru-6s` instead (seed 42 of
+  `20261203T152438633379Z`): 6 s windows on all ten `DATASETS` with
+  `random_activity` weighted 5×, the same selection rule; `pcspec_gru-4s` is no
+  longer published. On capture C its 720-sample inputs matched the offline
+  chain bit for bit, its live logits equalled ONNX Runtime exactly and the
+  float64 checkpoint to 2.0e-6, the front end took a median 2.60 ms, and the
+  head passed the WebGPU placement rule. On 5.4 held-out minutes of fast
+  movement it alarmed in 2.5 % of live-hop decisions (4 s bundle 16.8 %), but
+  in 9 brief episodes against 10; the detector does not debounce
+  ([report](reports/live-pcspec-6s-2026-12-03.md)). The recorded sessions have
+  not been replayed through the detector with any of these bundles.
   Without a calibration it displays
   alarms at 0.5. `csi-live` records ten prompted non-fall movements and sets
   each model's threshold from them. Under live conditions (250 ms hop, 70 %

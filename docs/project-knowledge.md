@@ -130,6 +130,27 @@ trials and in none of `rafly`'s, who hardly moved in it; the standing data did
 not lower this. Until 3 December no published model included the four
 sessions ([report](reports/static-sessions-2026-12-02.md)).
 
+`random_activity` (3 December, `20261203T111937869205Z`) joined `DATASETS`
+the same day: 30 continuous segments of 60 s with the receivers, radio
+profile, room and receiver positions of the 2 December sessions (confirmed by
+the collector). `khaelano` moved fast (jumping, running and similar) while
+`akmal` and `rafly` mostly sat and lay on the bed, so all three are in it and
+their holdouts must include it. Its quiet-floor variant takes `stand_rafly`'s
+floor, since nothing else was recorded that day. The 4 s live bundle, which
+never saw it, reached 0.5 in 12 % of its 840 exported 4 s windows, in 23 of
+30 segments. On 6 held-out segments at the live 250 ms hop, training 4 s
+models on the other 18 barely helped (16.3 % of decisions alarmed against
+17.8 % without, random split), even with a 5× loss weight (9.7 %, with cued
+non-falls flagged at 0.5 rising from 0.22 to 0.36), and the models still
+alarmed in 6–11 % of the segments they trained on. 6 s models with the 5×
+weight (`DATASET_WEIGHTS` in `03_training`) alarmed in 3.0 % (random split)
+and 3.5 % (`arifki` held out) of decisions, lower than the 4 s recipe in all
+eight seed-fold pairs, with attempt AUC 0.945 and 0.911 (4 s recipe: 0.943,
+0.904); they still raised 55–100 alarm episodes per hour during fast movement.
+These runs needed a fix: `03_training` split attempts after filtering to
+`DURATIONS`, which reshuffled 6 s-only runs; the split now uses every exported
+duration ([report](reports/random-activity-2026-12-03.md)).
+
 ## Prior research used as baselines
 
 Two published Wi-Fi CSI fall detectors are adapted as comparison points for

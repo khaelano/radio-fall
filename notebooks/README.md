@@ -67,6 +67,8 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
   in RAM (`input_cache_gib`), else a RAM window cache or disk streaming.
   `POSITIVE_LABELS = "burst"` keeps only training and validation fall windows
   whose middle half holds the main burst peak; test windows are unchanged.
+  `DATASET_WEIGHTS` weights every training window of a dataset in the loss,
+  as `{"random_activity": 5.0}` for the 6 s `pcspec_gru` bundle.
   `HELD_OUT_SESSION` tests on every attempt of one dataset, or of a tuple such
   as `("akmal", "continuous_non_fall")`, instead
   of a random attempt share (`hold_out_dataset`); such runs are evaluation runs

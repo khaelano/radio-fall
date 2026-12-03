@@ -103,7 +103,7 @@ impl Default for BackendConfig {
             webgpu_plugin: None,
             backend: "webgpu".into(),
             adapter_id: None,
-            models: vec!["tonepool_tcn-4s".into()],
+            models: vec!["pcspec_gru-4s".into()],
             output_dir: PathBuf::new(),
             hop_ms: 250,
             delivery_grace_ms: 900,

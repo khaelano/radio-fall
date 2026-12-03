@@ -68,7 +68,7 @@ uv run csi-live
 ```
 
 The window opens on the live CSI plots. To detect falls, open the **Model**
-menu in the toolbar, tick a model (`tonepool_tcn-4s` is the default choice)
+menu in the toolbar, tick a model (`pcspec_gru-4s` is the default choice)
 and press **Start detection**. Choose **None — view live data only** and press
 **Switch to live view** to go back. Before relying on the alarms, calibrate
 them with the person being monitored; see the

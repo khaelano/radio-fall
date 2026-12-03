@@ -41,7 +41,7 @@ GUI_INTERVAL_MS = frame_interval_ms(FPS_DEFAULT)
 EXAMPLES = """\
 examples:
   csi-live                                 live CSI dashboard from the gateway
-  csi-live --models tonepool_tcn-4s        start with fall detection
+  csi-live --models pcspec_gru-4s          start with fall detection
   csi-live --replay-capture DIR --backend cpu
                                            replay a recorded capture through a model
   csi-live --headless --models cnn-4s --duration 30

@@ -7,8 +7,8 @@ project's most consistent configuration (4 s, burst-centred training positives;
 a 5,345-parameter model on the motion energy averaged over tones and receivers
 that matched it on the session holdouts
 ([energy-inputs report](reports/energy-inputs-2026-11-26.md)), and
-`pcspec_gru-4s`, a GRU on the STFT power of each window's principal
-components, which ranked attempts best on the holdouts
+`pcspec_gru-4s`, the default, a GRU on the STFT power of each window's
+principal components, which ranked attempts best on the holdouts
 ([principal-component spectrum report](reports/pc-spectrum-2026-11-26.md)). It requires no
 training dataset. Rust owns acquisition, preprocessing, resident ONNX sessions,
 inference scheduling and logs; Python supplies controls and displays results.
@@ -19,11 +19,11 @@ model selected:
 ```sh
 uv sync --extra radio --extra detect
 uv run csi-live                            # live view; pick models in the window
-uv run csi-live --models tonepool_tcn-4s   # start with detection
+uv run csi-live --models pcspec_gru-4s     # start with detection
 ```
 
 Connect the gateway and power the sensing radios. In the window, the **Model**
-menu lists every live-compatible export; `tonepool_tcn-4s` is marked as the
+menu lists every live-compatible export; `pcspec_gru-4s` is marked as the
 default. Tick one or more models and press **Start detection**; choose
 **None — view live data only** and press **Switch to live view** to return to
 the dashboard. The gateway admits one reader, so the window stops the running
@@ -33,7 +33,7 @@ libraries of the `detect` extra are missing; the menu tooltip names the cause.
 For a bounded run without a window:
 
 ```sh
-uv run csi-live --headless --duration 30 --models tonepool_tcn-4s cnn-4s
+uv run csi-live --headless --duration 30 --models pcspec_gru-4s tonepool_tcn-4s
 ```
 
 `tonepool_tcn-4s` and `tiny_tcn1-4s` read the same input as the other models.
@@ -44,10 +44,19 @@ window into 53 × 65 frame features before its ONNX head. That adds about
 what remains unverified are in the
 [live tone-pool report](reports/live-tonepool-2026-11-24.md), the
 [live tiny-TCN report](reports/live-tiny-tcn-2026-11-26.md) and the
-[live PC-spectrum report](reports/live-pcspec-2026-11-26.md). Neither
-`tiny_tcn1-4s` nor `pcspec_gru-4s` is the default until a new participant
-confirms the holdout result. Calibrate each selected model on the installation
-movements.
+[live PC-spectrum report](reports/live-pcspec-2026-11-26.md). Since
+3 December the `pcspec_gru-4s` bundle is trained on all nine datasets,
+including `rafly`, `arifki`, the empty room and the standing sessions
+([report](reports/live-pcspec-2026-12-03.md)); recalibrate it, because a
+calibration made for the earlier bundle is refused. `pcspec_gru-4s` replaced
+`tonepool_tcn-4s` as the default on 3 December. On the `khaelano` and `akmal`
+holdouts it ranked attempts at a mean AUC of 0.903 against 0.836
+([evaluation](reports/pcspec-gru-evaluation-2026-11-26.md)). Held out on
+`arifki`, a participant recorded after both were published, the 4 s recipes of
+`pcspec_gru` and `tonepool_tcn` reached 0.913 and 0.58 (`tiny_tcn1` 0.66;
+[report](reports/arifki-evaluation-2026-12-02.md)). Its WebGPU placement was
+checked on an NVIDIA GPU, not the laptop's AMD Vega 7. Calibrate each selected
+model on the installation movements.
 
 ## Replay without hardware
 
@@ -57,7 +66,7 @@ in real time instead of opening the gateway. Each capture directory needs
 start new segments. `--replay-speed` changes the pace and `--replay-repeat`
 loops. Both the GUI and `--headless` work; headless exits when the replay
 finishes. Replay always runs through the detector: without `--models` the
-window starts with `tonepool_tcn-4s`, and headless replay needs `--models`.
+window starts with `pcspec_gru-4s`, and headless replay needs `--models`.
 
 ```sh
 uv run dvc pull data/experiments/detector/native-capture-20261112-c.dvc
@@ -120,7 +129,7 @@ and `--webgpu-plugin`, override discovery. The only AMD WebGPU adapter is
 selected automatically; `--adapter-id` picks one by PCI device ID. Warmup
 fails if a model's main operator does not run on WebGPU. `--backend cpu` selects
 CPU explicitly; GPU failures never fall back to CPU silently. A CPU session uses at most four
-threads and does not spin (about 0.6 of a core for the default model; 20 before the fix;
+threads and does not spin (about 0.6 of a core for `tonepool_tcn-4s`; 20 before the fix;
 [replay report](reports/live-replay-evaluation-2026-11-25.md#cpu-use-of-the-product)).
 
 Preprocessing uses the documented settings of the current exports: 120 Hz,

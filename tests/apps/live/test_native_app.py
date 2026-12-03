@@ -18,7 +18,7 @@ def test_parser_starts_in_live_view_and_recommends_the_best_model():
     assert args.backend == "webgpu"
     # No model selected: the window opens on the live CSI dashboard.
     assert args.models == []
-    assert detection.DEFAULT_MODELS == ("tonepool_tcn-4s",)
+    assert detection.DEFAULT_MODELS == ("pcspec_gru-4s",)
     # The earlier sequence models stay selectable next to it.
     assert {"tonepool_tcn-4s", "tiny_tcn1-4s", "pcspec_gru-4s", "cnn-4s"} <= set(
         detection.MODELS

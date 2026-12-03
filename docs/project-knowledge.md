@@ -50,8 +50,8 @@ earlier sessions to 1/3 s left these unchanged, so they keep their full
 attempts ([report](reports/cue-timing-2026-12-01.md)). On the four-dataset
 random split, training with `rafly` raised the attempt AUC on its test attempts
 from 0.857 to 0.929 and on `khaelano` and `akmal` by about 0.04 (five seeds).
-A seed-45 candidate (`03_training/20261130T182329181419Z`) is exported but not
-published; the live bundle still predates `rafly`.
+A seed-45 candidate (`03_training/20261130T182329181419Z`) was exported but
+not published; the bundle of 3 December (below) includes `rafly`.
 
 `arifki` (1 December, `20261201T073526508254Z`) joined `DATASETS` the same
 day. It used the same receivers, radio profile and gateway settings as `rafly`.
@@ -75,8 +75,9 @@ The other models reached at most 0.76 (`tiny_tcn1`, 6 s), and the 4 s live
 recipes of `tiny_tcn1` and `tonepool_tcn` 0.66 and 0.58. Adding `arifki` to
 training raised `pcspec_gru`'s attempt AUC on the `khaelano`, `akmal` and
 `rafly` holdouts by 0.019–0.043 (14 of 15 paired seeds higher, one
-unchanged), which mixes a new participant with more data. No published model
-includes `arifki` ([report](reports/arifki-evaluation-2026-12-02.md)).
+unchanged), which mixes a new participant with more data. Until 3 December no
+published model included `arifki`
+([report](reports/arifki-evaluation-2026-12-02.md)).
 
 Four sessions of 2 December joined `DATASETS` the same day, recorded with the
 receivers, radio profile and gateway settings of `rafly` and `arifki`, in the
@@ -126,8 +127,8 @@ condition did a window of a held-out participant standing still, of the empty
 room or of the continuous test share reach 0.5. Scored over whole standing
 trials, the countdown alarmed at 0.5 in 38–53 % of `khaelano`'s and `akmal`'s
 trials and in none of `rafly`'s, who hardly moved in it; the standing data did
-not lower this. No published model includes the four sessions
-([report](reports/static-sessions-2026-12-02.md)).
+not lower this. Until 3 December no published model included the four
+sessions ([report](reports/static-sessions-2026-12-02.md)).
 
 ## Prior research used as baselines
 
@@ -280,9 +281,10 @@ on their hardware and data, and are not reproduced here.
   ([hardware check](automatic-radio-recovery.md#hardware-check-18-november-2026));
   35–78% of windows per session were unknown because receiver coverage,
   mainly `rx-3` and `rx-4`, fell below 70% (cause undiagnosed).
-  Unverified: sustained operation and detection accuracy. Since 24 November the
-  default live model is the 4 s `tonepool_tcn` bundle (burst-label positives,
-  seed 45, full-data split `20261123T153725520115Z`), with unchanged
+  Unverified: sustained operation and detection accuracy. From 24 November to
+  3 December the default live model was the 4 s `tonepool_tcn` bundle
+  (burst-label positives, seed 45, full-data split `20261123T153725520115Z`),
+  with unchanged
   preprocessing. Its live inputs matched the offline chain bit for bit and its
   logits matched PyTorch to 2.4e-6. WebGPU placement was checked on an NVIDIA
   GPU, not the AMD laptop. Since 26 November `tiny_tcn1-4s` (seed 45 of
@@ -291,15 +293,25 @@ on their hardware and data, and are not reproduced here.
   logits equalled ONNX Runtime exactly, and every operator ran on WebGPU on the
   NVIDIA GPU ([live tiny-TCN report](reports/live-tiny-tcn-2026-11-26.md)).
   Since 26 November `pcspec_gru-4s` (seed 45 of `20261126T104817208746Z`, same
-  split and labels, signed difference) is selectable but not the default. Each
+  split and labels, signed difference) is selectable, and since 3 December it
+  is the default (`DEFAULT_MODELS` in `apps/live/detection.py`): it kept its
+  holdout result on `rafly` (only `pcspec_gru` was tested) and led on
+  `arifki` (above). Each
   family declares its representation and whether the Rust principal-component
   spectrum front end precedes its ONNX head. On capture C its signed-difference
   inputs matched the offline chain bit for bit, its live logits equalled ONNX
   Runtime on the same features exactly and the float64 PyTorch checkpoint to
   2.3e-6, and the front end took a median 2.29 ms per window on the CPU. The
   GRU head passed the WebGPU placement rule on the NVIDIA GPU
-  ([live PC-spectrum report](reports/live-pcspec-2026-11-26.md)). The recorded
-  sessions have not been replayed through the detector with it.
+  ([live PC-spectrum report](reports/live-pcspec-2026-11-26.md)). Since
+  3 December its bundle is seed 44 of `20261203T084135416377Z`: the same
+  recipe and selection rule on the seed-42 random attempt split of all nine
+  `DATASETS`. On capture C its inputs again matched the offline chain bit for
+  bit, its live logits equalled ONNX Runtime exactly and the float64 checkpoint
+  to 3.1e-6, and the head passed the WebGPU placement rule; calibrations made
+  for the earlier bundle are refused
+  ([report](reports/live-pcspec-2026-12-03.md)). The recorded sessions have
+  not been replayed through the detector with either bundle.
   Without a calibration it displays
   alarms at 0.5. `csi-live` records ten prompted non-fall movements and sets
   each model's threshold from them. Under live conditions (250 ms hop, 70 %

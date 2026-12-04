@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from ..protocol.model import Scenario
 from .events import attempt_key, scenario_to_dict
 from .log import LogWriteError, LogWriter
 from .plan import Revision
@@ -169,6 +170,22 @@ class VideoPort(Protocol):
 
 
 # -- configuration and runtime state --------------------------------------
+
+
+def needs_confirmation(config: EngineConfig, scenario: Scenario) -> bool:
+    """Whether a trial of ``scenario`` must be confirmed during its action.
+
+    Args:
+        config: Engine policy; guided sessions require confirmation.
+        scenario: Trial scenario; ``confirmation_required: false`` in its
+            attributes waives confirmation for that scenario only.
+
+    Returns:
+        True when the operator must press Confirm action in time.
+    """
+    return config.confirmation_required and bool(
+        scenario.attributes.get("confirmation_required", True)
+    )
 
 
 @dataclass(frozen=True)
@@ -600,7 +617,7 @@ class SessionCore:
                 )
             elif attempt.phase == "action":
                 if (
-                    self.config.confirmation_required
+                    needs_confirmation(self.config, scenario)
                     and attempt.action_confirmed_ns is None
                 ):
                     self._end(

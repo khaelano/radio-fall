@@ -83,6 +83,17 @@ their pinned snapshots.
 The revised four-direction protocol has a new protocol id. Existing condition
 ids are reused where the activity and direction pair are unchanged.
 
+## Standing-only protocol
+
+[`stand_only.json`](stand_only.json), protocol id `stand-only-v1`, records quiet
+standing alone. Its single manifest,
+[`scenarios/stand/01_stand.json`](scenarios/stand/01_stand.json), asks the
+participant to face front, right, back and left in turn and stand still for the
+whole action window, with five consecutive repetitions per direction: 4
+conditions and 20 trials on a clear floor. Trials have the activity label
+`stand` and run in declared order with the default 5 s / 8 s / 5 s timing.
+Directions use the same `participant_relative` frame as `fall_simple.json`.
+
 ## Protocols saved from a recording
 
 The protocol editor of `csi-sessions` can save an edited queue as a new

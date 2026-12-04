@@ -60,6 +60,7 @@ _MANIFEST_KEYS = {
     "recovery_seconds",
     "equipment",
     "chair_direction",
+    "confirmation_required",
 }
 
 _EQUIPMENT_ORDER = ("none", "chair", "chair_and_mattress", "mattress")
@@ -177,6 +178,12 @@ def _expand_manifest(
     if chair_direction is not None and chair_direction not in ("start", "end"):
         raise ProtocolError(f"{path}.chair_direction: expected start or end")
 
+    confirmation_required = manifest.get("confirmation_required")
+    if confirmation_required is not None and not isinstance(
+        confirmation_required, bool
+    ):
+        raise ProtocolError(f"{path}.confirmation_required: expected a boolean")
+
     scenarios: list[dict[str, Any]] = []
     for start_direction in start_directions:
         for end_direction in end_directions:
@@ -210,6 +217,8 @@ def _expand_manifest(
                 attributes["safety_note"] = safety_note
             if equipment is not None:
                 attributes["equipment"] = equipment
+            if confirmation_required is not None:
+                attributes["confirmation_required"] = confirmation_required
             if chair_direction is not None:
                 attributes["chair_direction"] = (
                     start_direction if chair_direction == "start" else end_direction

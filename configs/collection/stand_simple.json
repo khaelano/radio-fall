@@ -44,7 +44,7 @@
           "attributes": {
             "family_id": "stand",
             "manifest_path": "scenarios/stand/01_stand.json",
-            "start_direction": "front",
+            "start_direction": "left",
             "end_direction": null,
             "direction_frame": "participant_relative",
             "safety_note": "Keep the area clear; the participant may shift weight but should not walk.",
@@ -65,7 +65,7 @@
           "attributes": {
             "family_id": "stand",
             "manifest_path": "scenarios/stand/01_stand.json",
-            "start_direction": "front",
+            "start_direction": "back",
             "end_direction": null,
             "direction_frame": "participant_relative",
             "safety_note": "Keep the area clear; the participant may shift weight but should not walk.",
@@ -86,7 +86,7 @@
           "attributes": {
             "family_id": "stand",
             "manifest_path": "scenarios/stand/01_stand.json",
-            "start_direction": "front",
+            "start_direction": "right",
             "end_direction": null,
             "direction_frame": "participant_relative",
             "safety_note": "Keep the area clear; the participant may shift weight but should not walk.",

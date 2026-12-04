@@ -116,13 +116,27 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
 Figures that compare the datasets, without running an experiment, live in
 `visualization/`. `01_comparison.ipynb` stacks heatmaps of 6 s windows of an
 empty room, a person standing still, a non-fall (`walk_to_sit`) and a fall
-(`walk_to_fall`), one participant for the last three. Each heatmap merges the
+(`walk_to_fall`), one participant for the last three (`PARTICIPANT`, default
+`akmal`; the standing panel is left out for `arifki`, who has no standing
+session). The non-fall and the fall are centred on their movement peak
+(`EVENT_ANCHOR`). Each heatmap merges the
 245 subcarriers of the four receivers into one panel. The notebook draws the raw
 amplitude and the Hampel-filtered amplitude on one colour scale, then the raw
 amplitude relative to each subcarrier's median in decibels, then the signed
 difference between adjacent samples of the raw and of the filtered amplitude,
-the latter checked against the `120hz-signed_difference` export. It reads the 120 Hz arrays staged by
-`02_preprocess`, trains nothing and writes PNG and SVG files to the Git-ignored
+the latter checked against the `120hz-signed_difference` export. A sixth figure
+redraws the raw amplitude with the short receiver gaps linearly interpolated
+(at most 0.25 s, as in the WiFall and FallDeFi adaptations), for display only,
+followed by an interactive Plotly 3D surface of one receiver's amplitude
+difference (`RECEIVER_3D`; Hampel-filtered by default, short gaps interpolated
+in the difference itself), also written as a self-contained HTML file. The last
+section passes the same windows through the published `pcspec_gru` bundle's
+normalizer and the Rust `PcSpectrumFrontEnd` and shows the 83 × 65 STFT input of the
+model (mean and maximum log power over receivers), that input relative to
+each frequency's median over the window, and an interactive Plotly 3D surface
+of it (`PCSPEC_3D`), also written as HTML.
+It reads the 120 Hz arrays staged by `02_preprocess` and the signed-difference
+export, trains nothing and writes PNG and SVG files to the Git-ignored
 `docs/figures/comparison/`.
 
 `SAMPLE = True` in `02_preprocess` and `03_training` limits a run to the Akmal

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "family_id": "stand",
+  "title": "d · Stand",
+  "activity_label": "stand",
+  "instruction_template": "Clear floor. Face {start_direction} and stand naturally and still for the whole action window.",
+  "start_directions": [
+    "front",
+    "right",
+    "back",
+    "left"
+  ],
+  "end_directions": [
+    null
+  ],
+  "repetitions": 5,
+  "direction_frame": "participant_relative",
+  "equipment": "none",
+  "confirmation_required": false,
+  "safety_note": "Keep the area clear; the participant may shift weight but should not walk."
+}

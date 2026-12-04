@@ -20,6 +20,7 @@ from .engine import (
     Skip,
     Snapshot,
     StartTrial,
+    needs_confirmation,
 )
 from .library import is_fall
 
@@ -177,7 +178,8 @@ def _primary(snapshot: Snapshot, phase: str) -> Button | None:
     if phase == "countdown":
         return Button(ConfirmAction, "Confirm action", "Space", False)
     if phase == "action":
-        if snapshot.config.confirmation_required:
+        active = snapshot.state.active_attempt
+        if active is not None and needs_confirmation(snapshot.config, active.scenario):
             return Button(
                 ConfirmAction, "Confirm action", "Space", ConfirmAction in allowed
             )

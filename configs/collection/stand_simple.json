@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "protocol_id": "stand_simple",
+  "title": "stand simple",
+  "defaults": {
+    "countdown_seconds": 5.0,
+    "action_seconds": 8.0,
+    "recovery_seconds": 5.0
+  },
+  "blocks": [
+    {
+      "id": "stand",
+      "title": "d · Stand",
+      "scenarios": [
+        {
+          "id": "stand__start_front__end_no_direction",
+          "activity_label": "stand",
+          "title": "d · Stand - front",
+          "instruction": "Stand (no direction)",
+          "repetitions": 2,
+          "countdown_seconds": 3.0,
+          "action_seconds": 8.0,
+          "recovery_seconds": 3.0,
+          "attributes": {
+            "family_id": "stand",
+            "manifest_path": "scenarios/stand/01_stand.json",
+            "start_direction": "front",
+            "end_direction": null,
+            "direction_frame": "participant_relative",
+            "safety_note": "Keep the area clear; the participant may shift weight but should not walk.",
+            "equipment": "none",
+            "confirmation_required": false
+          }
+        },
+        {
+          "id": "stand__start_front__end_no_direction__rev3",
+          "activity_label": "stand",
+          "title": "d · Stand - left",
+          "instruction": "Stand (no direction)",
+          "repetitions": 2,
+          "countdown_seconds": 3.0,
+          "action_seconds": 8.0,
+          "recovery_seconds": 3.0,
+          "attributes": {
+            "family_id": "stand",
+            "manifest_path": "scenarios/stand/01_stand.json",
+            "start_direction": "front",
+            "end_direction": null,
+            "direction_frame": "participant_relative",
+            "safety_note": "Keep the area clear; the participant may shift weight but should not walk.",
+            "equipment": "none",
+            "revised_from": "stand__start_front__end_no_direction",
+            "confirmation_required": false
+          }
+        },
+        {
+          "id": "stand__start_front__end_no_direction__rev3_2",
+          "activity_label": "stand",
+          "title": "d · Stand - back",
+          "instruction": "Stand (no direction)",
+          "repetitions": 2,
+          "countdown_seconds": 3.0,
+          "action_seconds": 8.0,
+          "recovery_seconds": 3.0,
+          "attributes": {
+            "family_id": "stand",
+            "manifest_path": "scenarios/stand/01_stand.json",
+            "start_direction": "front",
+            "end_direction": null,
+            "direction_frame": "participant_relative",
+            "safety_note": "Keep the area clear; the participant may shift weight but should not walk.",
+            "equipment": "none",
+            "revised_from": "stand__start_front__end_no_direction",
+            "confirmation_required": false
+          }
+        },
+        {
+          "id": "stand__start_front__end_no_direction__rev3_3",
+          "activity_label": "stand",
+          "title": "d · Stand - right",
+          "instruction": "Stand (no direction)",
+          "repetitions": 2,
+          "countdown_seconds": 3.0,
+          "action_seconds": 8.0,
+          "recovery_seconds": 3.0,
+          "attributes": {
+            "family_id": "stand",
+            "manifest_path": "scenarios/stand/01_stand.json",
+            "start_direction": "front",
+            "end_direction": null,
+            "direction_frame": "participant_relative",
+            "safety_note": "Keep the area clear; the participant may shift weight but should not walk.",
+            "equipment": "none",
+            "revised_from": "stand__start_front__end_no_direction",
+            "confirmation_required": false
+          }
+        }
+      ]
+    }
+  ],
+  "trial_sequence": [
+    "stand__start_front__end_no_direction",
+    "stand__start_front__end_no_direction",
+    "stand__start_front__end_no_direction__rev3",
+    "stand__start_front__end_no_direction__rev3",
+    "stand__start_front__end_no_direction__rev3_2",
+    "stand__start_front__end_no_direction__rev3_2",
+    "stand__start_front__end_no_direction__rev3_3",
+    "stand__start_front__end_no_direction__rev3_3"
+  ],
+  "derived_from": {
+    "session_id": "20261202T084132602031Z",
+    "plan_version": 2
+  }
+}

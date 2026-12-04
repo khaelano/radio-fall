@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "protocol_id": "stand-only-v1",
+  "title": "Four-direction standing-only collection protocol",
+  "defaults": {
+    "countdown_seconds": 5,
+    "action_seconds": 8,
+    "recovery_seconds": 5
+  },
+  "scenario_manifests": [
+    "scenarios/stand/01_stand.json"
+  ],
+  "trial_order": "declared"
+}

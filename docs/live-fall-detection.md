@@ -46,11 +46,13 @@ window into 83 × 65 frame features before its ONNX head. That adds about
 what remains unverified are in the
 [live tone-pool report](reports/live-tonepool-2026-11-24.md), the
 [live tiny-TCN report](reports/live-tiny-tcn-2026-11-26.md) and the
-[live PC-spectrum report](reports/live-pcspec-2026-11-26.md). Since the
-evening of 3 December the bundle is `pcspec_gru-6s`, trained on all ten
-datasets with `random_activity`'s fast non-fall movement weighted 5×; it
-replaced `pcspec_gru-4s`, which is no longer published
-([report](reports/live-pcspec-6s-2026-12-03.md)). A 6 s window alarms about
+[live PC-spectrum report](reports/live-pcspec-2026-11-26.md). Since 13
+December the `pcspec_gru-6s` bundle is the model the thesis evaluation
+selected, trained on the thesis datasets without `random_activity` or
+`continuous_non_fall` ([results](reports/thesis-loso-2026-12-13.md)); how it
+reacts to fast non-fall movement is untested. It replaced the 3 December
+`pcspec_gru-6s`, trained on all ten datasets with `random_activity` weighted
+5× ([report](reports/live-pcspec-6s-2026-12-03.md)). A 6 s window alarms about
 2 s later than a 4 s one. Calibrate it anew: no earlier calibration applies.
 `pcspec_gru` replaced `tonepool_tcn-4s` as the default on 3 December. On the
 `khaelano` and `akmal` holdouts its 4 s recipe ranked attempts at a mean AUC of
@@ -60,6 +62,14 @@ reached 0.913 and 0.58 (`tiny_tcn1` 0.66;
 [report](reports/arifki-evaluation-2026-12-02.md)). Its WebGPU placement was
 checked on an NVIDIA GPU, not the laptop's AMD Vega 7. Calibrate each selected
 model on the installation movements.
+
+The detector also accepts `pcspec_lstm-<w>s` and `pctcn-<w>s` (2, 4 or 6 s):
+the same Rust front end with an LSTM or dilated-convolution head exported by
+`03_training`. No bundle of either is published, as the thesis evaluation
+selected `pcspec_gru` at 6 s. The live
+test uses a fixed threshold of 0.5 without calibration, a camera detector
+running beside `csi-live` and trial markers from the cue tool; see
+[thesis evaluation](thesis-evaluation.md#live-test).
 
 ## Replay without hardware
 

@@ -11,6 +11,10 @@
 - `sessions/` (`csi-sessions`): the library, new-session form, `console/`
   with queue editing and performer cues, and `review/` with linked CSI and video.
   `shell.py` manages window navigation and background lifecycle work.
+- `camera/` (`python -m fall_detection.apps.camera`): headless live camera
+  fall detector for the thesis live test; poses a camera feed, scores pose
+  windows with the model exported by `07_camera_pose` and logs them in the CSI
+  detector's `predictions.jsonl` format.
 - `common/`: dashboard widgets, display preparation (`rendering.py`), pacing,
   shared `--fps` option and Qt bootstrap used by both applications.
 
@@ -28,9 +32,12 @@ the dependency order up:
   `preprocessing/` (shared amplitude kernels and loading), `sequence/` (our
   sequence approach: alignment, difference transforms, export and training
   inputs, driven by the notebooks), `baselines/` (adaptations of prior
-  research: WiFall, FallDeFi), `camera/` (video frames by host time and pose
-  tables for the camera comparison in `07_camera_pose`) and `diagnostics/`. Imports `protocol`, `radio`
-  and `recording`.
+  research: WiFall, FallDeFi), `camera/` (video frames by host time, pose
+  tables and pose window features for `07_camera_pose` and the live camera
+  detector) and `diagnostics/`. Top-level modules serve the thesis
+  evaluation: `tuning.py` (random search), `attempt_metrics.py` (attempt
+  decisions at 0.5, aggregation, selection) and `live_test.py` (live trials,
+  latency, radio delivery). Imports `protocol`, `radio` and `recording`.
 
 `tests/test_architecture.py` enforces this order (`ALLOWED_DEPENDENCIES`);
 adding a top-level package requires adding it there. Experimental

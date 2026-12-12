@@ -458,11 +458,30 @@ on their hardware and data, and are not reproduced here.
   hour, and event latency are not qualified. Collection-phase scores are not fall probabilities. See the
   [live detector guide](live-fall-detection.md) and
   [model pilot summary](reports/fall-model-pilots.md).
+- **Thesis evaluation (offline part run 12–13 December; live test pending):** only
+  `pcspec_gru`, `pcspec_lstm` and `pctcn` against a camera baseline. The CSI
+  datasets are the four scenario sessions, the three standing sessions and
+  `empty_room` (no `random_activity` or `continuous_non_fall`); four
+  leave-one-subject-out rounds, 2/4/6 s, a 20-configuration random search per
+  round on validation balanced log loss, seeds 42–46, attempt score = highest
+  window probability, decision at 0.5 without calibration, aggregation per
+  subject and selection by wins on accuracy, precision and recall.
+  `07_camera_pose` now covers `khaelano`, `rafly` and `arifki` with the same
+  procedure and a `pose_lstm`. The live test (24 cued trials) adds a camera
+  detector, trial markers, CSI latency and per-receiver delivery. Dropout was
+  added to the spectrum models for tuning (0 reproduces earlier runs).
+  Selected and deployed: `pcspec_gru` 6 s (accuracy 0.838 ± 0.048 over four
+  subjects) and `pose_tcn` 6 s (0.912 ± 0.137 over three); the 6 s models of
+  a system differ by less than the spread between subjects
+  ([results](reports/thesis-loso-2026-12-13.md)).
+  Procedure, commands and limits: [thesis evaluation](thesis-evaluation.md).
 
 ## Research limits and rules
 
-- No production signal representation, causal filter, feature set, classifier,
-  or decision threshold has been selected.
+- No production signal representation, causal filter, feature set or
+  classifier has been selected. The thesis evaluation fixes the decision
+  threshold at 0.5 without calibration
+  ([thesis evaluation](thesis-evaluation.md)).
 - Scope: the detector is trained and used in one room setup; transfer between
   rooms or receiver placements is not a research goal. All current sessions,
   the 2 December empty-room and standing sessions included, were recorded in

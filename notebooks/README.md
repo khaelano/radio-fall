@@ -55,9 +55,12 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
   (`tiny_tcn1`, `tiny_tcn3`, `tiny_cnn3`), which average the default input
   over tones and receivers inside the model, and `pcspec_gru`, a GRU on the
   STFT power of each window's principal components, which reads the signed
-  difference. Its final cell exports available checkpoints to ONNX and
-  verifies logits with ONNX Runtime; for `pcspec_gru` it exports only the head
-  and also checks it on the Rust front end's features.
+  difference, with an LSTM (`pcspec_lstm`) and a dilated-convolution
+  (`pctcn`) variant; all three take an optional `dropout`. Its final cell
+  exports available checkpoints to ONNX and verifies logits with ONNX Runtime;
+  for the spectrum models it exports only the head and also checks it on the
+  Rust front end's features. `tools/thesis/csi_evaluation.py` runs these cells
+  for the thesis evaluation ([guide](../docs/thesis-evaluation.md)).
   It also saves each model's per-window test predictions for the comparison.
   `REPRESENTATION` selects the default export or a variant and is recorded in
   the run manifest. A model is copied to `artifacts/model/` only on the
@@ -98,20 +101,20 @@ remain in `data/`. See the [data layout](../data/README.md) for the laptop sampl
   seeds 42–45) and on the published bundles' random split. It trains nothing
   and writes figures and tables to the Git-ignored `docs/figures/evaluation/`
   ([report](../docs/reports/pcspec-cnn-metrics-2026-11-27.md)).
-- `07_camera_pose.ipynb` is the camera comparison. It runs YOLO11x-pose on
-  every video frame of the `khaelano` and `rafly` attempts, the two sessions
-  recorded with video, and caches the poses in
+- `07_camera_pose.ipynb` is the camera baseline of the thesis evaluation. It
+  runs YOLO11x-pose on every video frame of the `khaelano`, `rafly` and
+  `arifki` attempts, the sessions recorded with video, and caches the poses in
   `data/processed/camera_pose/<dataset>/`. It keeps one tracked person per
   frame and resamples the default CSI export's windows at 15 Hz into 62
-  per-window normalised pose features. Then it trains `pose_gru` and
-  `pose_tcn` on the `03_training` split with one session held out, with cue
-  or burst labels, 2, 4 and 6 s windows and seeds 42–46. Scoring uses the CSI
-  reports' attempt AUC, action-cue window AUC and calibrated rates, beside two
-  single-cue threshold scores. The matched `pcspec_gru` runs of
-  `artifacts/notebooks/diagnostics/20261201-camera-comparison/csi_runs.py`
-  are checked against the same test windows and scored the same way. It needs
-  the `pose` extra:
-  `uv sync --extra analysis --extra radio --extra cuda --extra pose`.
+  per-window normalised pose features (`fall_detection.analysis.camera.features`,
+  shared with the live camera detector). It holds out one subject at a time,
+  tunes and trains `pose_gru`, `pose_lstm` and `pose_tcn` on 2, 4 and 6 s
+  windows with seeds 42–46 and burst labels, and scores attempts at
+  threshold 0.5 as the CSI evaluation does; its last section trains and
+  exports the selected live model ([guide](../docs/thesis-evaluation.md)).
+  Before 12 December it compared two sessions with attempt AUC and calibrated
+  rates ([report](../docs/reports/camera-pose-2026-12-01.md)). It needs the
+  `pose` extra: `uv sync --extra analysis --extra radio --extra cuda --extra pose`.
 
 Figures that compare the datasets, without running an experiment, live in
 `visualization/`. `01_comparison.ipynb` stacks heatmaps of 6 s windows of an

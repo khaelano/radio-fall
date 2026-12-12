@@ -7,7 +7,7 @@ experiment outputs belong in ignored local data directories.
 tools/
 ├── papers/       literature conversion, catalog, and retrieval
 ├── processing/  dataset processing, migration, benchmarks, and inspection
-├── thesis/       local ODT draft exporter
+├── thesis/       thesis evaluation drivers and the local ODT draft exporter
 └── radio/        host access point setup and diagnostics
 ```
 
@@ -31,6 +31,22 @@ tools/
   detector runtime checks are Rust examples in `radio_detection`; the earlier
   Python live-detector and radio-pipeline tools were removed with the Python
   acquisition path.
+
+## Thesis evaluation
+
+See [thesis evaluation](../docs/thesis-evaluation.md) for the procedure.
+
+- `tools/thesis/csi_evaluation.py` runs the CSI leave-one-subject-out
+  evaluation with tuning (`loso`) and trains and exports the selected model
+  (`final`), using `03_training`'s cells.
+- `tools/thesis/camera_final.py` trains and exports the selected camera model
+  from `07_camera_pose` without repeating its campaign.
+- `tools/thesis/aggregate.py` recomputes both systems' runs at threshold 0.5,
+  aggregates them per subject, draws confusion matrices and selects a model.
+- `tools/thesis/cue_trials.py` cues the 24 live-test trials and writes their
+  markers to both detectors' run directories.
+- `tools/thesis/live_analysis.py` scores the live test per trial, with CSI
+  latency and per-receiver delivery.
 
 ## Other utilities
 

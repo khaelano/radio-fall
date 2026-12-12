@@ -117,7 +117,9 @@ participants) are kept as raw recordings but are not used in the thesis.
   trained on any; an earlier model alarmed on it
   ([random activity](reports/random-activity-2026-12-03.md)).
 - Why does the camera flag about 38 % of `khaelano`'s non-falls, against almost
-  none for the other subjects?
+  none for the other subjects? 60 % of these alarms peak outside the action
+  cue, and most are confident
+  ([evaluation report](reports/thesis-evaluation-report-2026-12-13.md)).
 - Why does live coverage of `rx-3` and `rx-4` drop below 70 %?
 - How should collection separate falls from the setup, for example non-falls with
   the mattress in place or interleaved trial order?

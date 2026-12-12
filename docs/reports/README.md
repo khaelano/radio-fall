@@ -6,6 +6,7 @@ were removed on 13 December 2026 and remain in Git history.
 
 | Report | Content |
 | --- | --- |
+| [Evaluation report](thesis-evaluation-report-2026-12-13.md) | Interpretation of the thesis results: errors, robustness, supported claims |
 | [Thesis results](thesis-loso-2026-12-13.md) | Both systems, leave one subject out; selected models |
 | [PC spectrum](pc-spectrum-2026-11-26.md) | Where the CSI models' input comes from |
 | [`pcspec_gru` evaluation](pcspec-gru-evaluation-2026-11-26.md) | First detailed evaluation |

@@ -171,6 +171,16 @@ against `runs.csv`. Per system, model and window:
    selects nothing: the script prints the tied combinations and exits with
    status 3.
 
+Two more scripts explain the results without changing them: threshold and
+window-rule checks, paired errors, and the selection without the tested subject
+([report](reports/thesis-evaluation-report-2026-12-13.md)).
+
+```sh
+uv run --no-sync python tools/thesis/report_analysis.py --csi <run> --camera <run> \
+    --selection <aggregate>/selection.json --output <aggregate>/report
+uv run --no-sync python tools/thesis/report_figures.py <aggregate>/report <dir>
+```
+
 ## Final models
 
 After the selection, each system's model is trained on every attempt of its

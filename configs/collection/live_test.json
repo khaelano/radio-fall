@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "protocol_id": "live-test-front-v1",
+  "title": "Live test: 24 cued trials, front direction, 12 falls and 12 non-falls",
+  "defaults": {
+    "countdown_seconds": 3,
+    "action_seconds": 8,
+    "recovery_seconds": 5
+  },
+  "blocks": [
+    {
+      "id": "walk-to-stand",
+      "title": "wd · Walk to stand",
+      "scenarios": [
+        {
+          "id": "walk-to-stand__start_front__end_no_direction",
+          "activity_label": "walk_to_stand",
+          "title": "wd · Walk to stand (front → no direction)",
+          "instruction": "Walk toward the front, then stop and stand still.",
+          "repetitions": 2,
+          "attributes": {
+            "family_id": "walk-to-stand",
+            "start_direction": "front",
+            "end_direction": null,
+            "direction_frame": "participant_relative",
+            "equipment": "none",
+            "confirmation_required": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "stand-to-walk",
+      "title": "dw · Stand to walk",
+      "scenarios": [
+        {
+          "id": "stand-to-walk__start_no_direction__end_front",
+          "activity_label": "stand_to_walk",
+          "title": "dw · Stand to walk (no direction → front)",
+          "instruction": "Stand still, then walk toward the front.",
+          "repetitions": 2,
+          "attributes": {
+            "family_id": "stand-to-walk",
+            "start_direction": null,
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "none",
+            "confirmation_required": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "walk-to-sit",
+      "title": "ws · Walk to sit",
+      "scenarios": [
+        {
+          "id": "walk-to-sit__start_front__end_front",
+          "activity_label": "walk_to_sit",
+          "title": "ws · Walk to sit (front → front)",
+          "instruction": "Chair only. Walk toward the front, then sit on the chair facing the front.",
+          "repetitions": 2,
+          "attributes": {
+            "family_id": "walk-to-sit",
+            "start_direction": "front",
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "chair",
+            "confirmation_required": false,
+            "chair_direction": "front"
+          }
+        }
+      ]
+    },
+    {
+      "id": "stand-to-sit",
+      "title": "ds · Stand to sit",
+      "scenarios": [
+        {
+          "id": "stand-to-sit__start_front__end_front",
+          "activity_label": "stand_to_sit",
+          "title": "ds · Stand to sit (front → front)",
+          "instruction": "Chair only. Stand facing the front, then sit on the chair facing the front.",
+          "repetitions": 2,
+          "attributes": {
+            "family_id": "stand-to-sit",
+            "start_direction": "front",
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "chair",
+            "confirmation_required": false,
+            "chair_direction": "front"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sit-to-walk",
+      "title": "sw · Sit to walk",
+      "scenarios": [
+        {
+          "id": "sit-to-walk__start_front__end_front",
+          "activity_label": "sit_to_walk",
+          "title": "sw · Sit to walk (front → front)",
+          "instruction": "Chair only. Sit facing the front, then stand up and walk toward the front.",
+          "repetitions": 2,
+          "attributes": {
+            "family_id": "sit-to-walk",
+            "start_direction": "front",
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "chair",
+            "confirmation_required": false,
+            "chair_direction": "front"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sit-to-stand",
+      "title": "sd · Sit to stand",
+      "scenarios": [
+        {
+          "id": "sit-to-stand__start_front__end_front",
+          "activity_label": "sit_to_stand",
+          "title": "sd · Sit to stand (front → front)",
+          "instruction": "Chair only. Sit facing the front, then stand up facing the front.",
+          "repetitions": 2,
+          "attributes": {
+            "family_id": "sit-to-stand",
+            "start_direction": "front",
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "chair",
+            "confirmation_required": false,
+            "chair_direction": "front"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sit-to-fall",
+      "title": "sf · Sit to fall",
+      "scenarios": [
+        {
+          "id": "sit-to-fall__start_front__end_front",
+          "activity_label": "sit_to_fall",
+          "title": "sf · Sit to fall (front → front)",
+          "instruction": "Chair and mattress. Sit facing the front, then perform a front fall onto the mattress.",
+          "repetitions": 4,
+          "attributes": {
+            "family_id": "sit-to-fall",
+            "start_direction": "front",
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "chair_and_mattress",
+            "confirmation_required": false,
+            "chair_direction": "front",
+            "safety_note": "Use the crash mat and a spotter; stop immediately if the performer loses confidence."
+          }
+        }
+      ]
+    },
+    {
+      "id": "walk-to-fall",
+      "title": "wf · Walk to fall",
+      "scenarios": [
+        {
+          "id": "walk-to-fall__start_front__end_front",
+          "activity_label": "walk_to_fall",
+          "title": "wf · Walk to fall (front → front)",
+          "instruction": "Mattress only. Walk toward the front, then perform a front fall.",
+          "repetitions": 4,
+          "attributes": {
+            "family_id": "walk-to-fall",
+            "start_direction": "front",
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "mattress",
+            "confirmation_required": false,
+            "safety_note": "Use the crash mat and a spotter; stop immediately if the performer loses confidence."
+          }
+        }
+      ]
+    },
+    {
+      "id": "stand-to-fall",
+      "title": "df · Stand to fall",
+      "scenarios": [
+        {
+          "id": "stand-to-fall__start_front__end_front",
+          "activity_label": "stand_to_fall",
+          "title": "df · Stand to fall (front → front)",
+          "instruction": "Mattress only. Stand facing the front, then perform a front fall.",
+          "repetitions": 4,
+          "attributes": {
+            "family_id": "stand-to-fall",
+            "start_direction": "front",
+            "end_direction": "front",
+            "direction_frame": "participant_relative",
+            "equipment": "mattress",
+            "confirmation_required": false,
+            "safety_note": "Use the crash mat and a spotter; stop immediately if the performer loses confidence."
+          }
+        }
+      ]
+    }
+  ],
+  "trial_order": "declared"
+}

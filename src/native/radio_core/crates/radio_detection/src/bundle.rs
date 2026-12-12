@@ -40,7 +40,7 @@ pub struct Family {
 }
 
 /// Families with a live-compatible 120 Hz export.
-pub const FAMILIES: [Family; 6] = [
+pub const FAMILIES: [Family; 8] = [
     Family {
         name: "cnn",
         main_operator: "Conv",
@@ -78,6 +78,20 @@ pub const FAMILIES: [Family; 6] = [
     Family {
         name: "pcspec_gru",
         main_operator: "GRU",
+        representation: Representation::SignedDifference,
+        front_end: true,
+    },
+    // The same front end, then an LSTM head.
+    Family {
+        name: "pcspec_lstm",
+        main_operator: "LSTM",
+        representation: Representation::SignedDifference,
+        front_end: true,
+    },
+    // The same front end, then dilated temporal convolutions.
+    Family {
+        name: "pctcn",
+        main_operator: "Conv",
         representation: Representation::SignedDifference,
         front_end: true,
     },
@@ -257,6 +271,10 @@ mod tests {
     fn verifies_all_current_export_artifacts() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../artifacts/model");
         for family in FAMILIES {
+            // A family is published only once a run selects it.
+            if !root.join(family.name).is_dir() {
+                continue;
+            }
             let exports = inspect_exports(&root.join(family.name)).unwrap();
             // Newer families publish one model each so far (pcspec_gru at 6 s).
             assert_eq!(
@@ -277,9 +295,16 @@ mod tests {
         let pcspec = family_of("pcspec_gru-6s").unwrap();
         assert!(pcspec.front_end);
         assert_eq!(pcspec.representation, Representation::SignedDifference);
+        for id in ["pcspec_lstm-2s", "pctcn-6s"] {
+            let family = family_of(id).unwrap();
+            assert!(family.front_end);
+            assert_eq!(family.representation, Representation::SignedDifference);
+        }
+        assert_eq!(family_of("pcspec_lstm-4s").unwrap().main_operator, "LSTM");
+        assert_eq!(family_of("pctcn-4s").unwrap().main_operator, "Conv");
         assert!(family_of("tonepool_tcn").is_none());
         assert!(family_of("unknown-4s").is_none());
-        assert_eq!(MAX_MODELS, 18);
+        assert_eq!(MAX_MODELS, 24);
     }
 
     #[test]

@@ -1,0 +1,3 @@
+# Camera detector runs (python -m fall_detection.apps.camera) are generated
+# locally; track a run worth keeping with `uv run dvc add`.
+/camera-20*

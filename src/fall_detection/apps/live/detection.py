@@ -29,8 +29,13 @@ MODELS = (
     ),
     "tonepool_tcn-4s",
     "tiny_tcn1-4s",
-    # Rust principal-component spectrum front end, then an ONNX GRU head.
-    "pcspec_gru-6s",
+    # Rust principal-component spectrum front end, then an ONNX GRU, LSTM or
+    # temporal-convolution head; a family is published once a run selects it.
+    *(
+        f"{family}-{duration}s"
+        for family in ("pcspec_gru", "pcspec_lstm", "pctcn")
+        for duration in (2, 4, 6)
+    ),
 )
 DEFAULT_MODELS = ("pcspec_gru-6s",)
 DETECTOR_OUTPUT_ROOT = Path("data/experiments/detector")

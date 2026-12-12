@@ -142,6 +142,42 @@ def test_notebook_trainer_saves_and_reloads_checkpoint(tmp_path, training_notebo
     assert result["runtime"]["device"] == "cpu"
 
 
+def test_notebook_trainer_runs_without_a_test_split(tmp_path, training_notebook):
+    signal_path = tmp_path / "signal.npy"
+    signal = np.zeros((4 * 192, 4, 245), dtype=np.float32)
+    signal[192:384] = signal[576:] = 1
+    np.save(signal_path, signal)
+    frame = pl.DataFrame(
+        [
+            {
+                "path": str(signal_path),
+                "dataset": "synthetic",
+                "duration": 2,
+                "rate_hz": 96,
+                "start": i * 192,
+                "stop": (i + 1) * 192,
+                "target": i % 2,
+                "split": split,
+            }
+            for i, split in enumerate(("train", "train", "validation", "validation"))
+        ]
+    )
+    frame_path = tmp_path / "split.parquet"
+    frame.write_parquet(frame_path)
+    normalizer_path = tmp_path / "normalizer.npz"
+    Normalizer(np.zeros(980), np.ones(980), np.ones(980)).save(normalizer_path)
+    config = training_notebook["SequenceTrainingConfig"](
+        device="cpu", epochs=1, batch_size=2, hidden_size=2, cpu_threads=1
+    )
+    result = training_notebook["train_models"](
+        frame_path, normalizer_path, tmp_path / "model", config, model_kind="cnn"
+    )
+    metrics = result["models"]["cnn"]
+    assert metrics["test"] is None and metrics["test_windows"] == 0
+    assert not list((tmp_path / "model").glob("*-test-predictions.parquet"))
+    assert (tmp_path / "model" / metrics["validation_predictions"]).is_file()
+
+
 @pytest.mark.parametrize(
     "name",
     [
@@ -259,9 +295,13 @@ def _pc_spectrum_window(seed: int = 0) -> torch.Tensor:
     return torch.from_numpy(window[None])
 
 
-def test_pc_spectrum_export_head_equals_the_model(training_notebook):
+@pytest.mark.parametrize(
+    "name", ["TorchPCSpectrum", "TorchPCSpectrumLSTM", "TorchPCSpectrumTCN"]
+)
+def test_pc_spectrum_export_head_equals_the_model(training_notebook, name):
     torch.manual_seed(0)
-    model = training_notebook["TorchPCSpectrum"](1964, 8)
+    # Dropout acts only in training, so the evaluation head ignores it.
+    model = training_notebook[name](1964, 8, dropout=0.3)
     # Non-trivial batch norm statistics, as after training.
     model.norm.running_mean.normal_()
     model.norm.running_var.uniform_(0.5, 2.0)
@@ -274,8 +314,26 @@ def test_pc_spectrum_export_head_equals_the_model(training_notebook):
         torch.testing.assert_close(
             head(model.frame_features(window)), model(window), rtol=0, atol=1e-5
         )
-    # The export holds no batch norm: it is folded into the GRU.
+    # The export holds no batch norm module: it is folded into the recurrent
+    # layer, or applied as a fixed affine map before the convolutions.
     assert not any(isinstance(m, torch.nn.BatchNorm1d) for m in head.modules())
+
+
+@pytest.mark.parametrize(
+    "name", ["TorchPCSpectrum", "TorchPCSpectrumLSTM", "TorchPCSpectrumTCN"]
+)
+def test_pc_spectrum_cached_spectrum_gives_the_same_logits(training_notebook, name):
+    torch.manual_seed(0)
+    model = training_notebook[name](1964, 8, dropout=0.2).train()
+    window = torch.cat([_pc_spectrum_window(seed) for seed in range(3)])
+    with torch.no_grad():
+        logp, ok = model.spectrum(window)
+    # Receiver dropout draws the same numbers in both paths.
+    torch.manual_seed(1)
+    direct = model(window)
+    torch.manual_seed(1)
+    cached = model.forward_spectrum(logp, ok)
+    torch.testing.assert_close(cached, direct, rtol=0, atol=0)
 
 
 def test_pc_spectrum_features_match_the_native_front_end(training_notebook):

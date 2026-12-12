@@ -84,7 +84,7 @@ radio stopped, UART fault clear, original sensing fingerprint
 All 546 Python/native tests pass. Artifacts are under ignored
 `data/experiments/gateway/room-transport-20261104/`, including immutable envelopes
 and journals, exact configurations, `attempts.json` and final device status.
-Debug probes and build/test logs are under `.local-build/room-transport-20261104/`.
+Debug probes and build/test logs were kept locally.
 
 The remaining sequence is to deploy and verify the C6 correction, investigate
 any continuing reference packet expiry, then repeat both full PHY measurements

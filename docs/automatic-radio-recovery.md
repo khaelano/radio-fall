@@ -211,7 +211,7 @@ C6s ready without a relay fault were verified after testing. Artifacts and
 deployment manifests are under
 `data/experiments/gateway/automatic-recovery-20261103/`, including
 `validation-summary.json` and `final-state.json`. Native/host tests, SDK build
-logs and debug harnesses are under `.local-build/automatic-recovery/`.
+logs and debug harnesses were kept locally.
 All three ESP-IDF builds passed. The final repository test run passed 536 tests,
 including native relay epoch recovery, host worker replacement/cancellation,
 immediate attempt invalidation and health reconciliation after paused rendering.

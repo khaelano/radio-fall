@@ -31,19 +31,9 @@ src/*.egg-info/
 /artifacts/model/
 /artifacts/notebooks/
 
-# Local artifacts
-.local-build/
-.local-finalizer/
-.local-bridge/
-
 # Rust build output and native extension
 **/target/
 src/fall_detection/_radio_native*.so
 
-# Re-include repository guides hidden by the global ignore rules
-!CONTRIBUTING.md
+# Re-include the guides when a global ignore rule hides them
 !docs/
-
-# Untracked local copies and editor-specific configuration
-/data/normalized/
-.local.json

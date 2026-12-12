@@ -175,7 +175,7 @@ the participant dataset. Artifacts and `integrity-summary.json` remain under
 
 All 571 Python/integration tests pass, as do the exhaustive native numeric test
 and strict Clippy. A wheel built from the source distribution imports the native
-module successfully. Build, benchmark and integrity-check scripts/logs are in
-`.local-build/rust-pipeline-20261104/`. These observations do not establish
+module successfully. Build, benchmark and integrity-check scripts/logs were
+kept locally. These observations do not establish
 extended camera-enabled endurance or repair the separately unflashed C6 relay
 contention fix. No firmware was flashed or radio policy changed for this work.

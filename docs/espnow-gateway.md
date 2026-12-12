@@ -5,7 +5,7 @@ C6 between the sensing C5 and this USB gateway. Its encrypted ESP-NOW reference
 preserves the receiver upload protocol and the C5 sensing channel. The USB
 reference link was retired with the Python acquisition path.
 
-The live transport on `espnow-gateway` uses an ESP32-C5 transmitter and
+The live transport uses an ESP32-C5 transmitter and
 C5 receivers for 5 GHz HE20 sensing. Each receiver temporarily switches to
 2.4 GHz to upload complete batches to a dedicated ESP32-C6 gateway. The gateway
 forwards bytes over native USB Serial/JTAG. Bluetooth is disabled. Historical

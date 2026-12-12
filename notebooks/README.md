@@ -1,6 +1,7 @@
 # Notebooks
 
-Run them in order. Each one explains its own steps and settings.
+Run them in order. Each section opens with a line or two; the longer notes follow its
+code and output.
 
 | Notebook | Purpose | Needs |
 | --- | --- | --- |

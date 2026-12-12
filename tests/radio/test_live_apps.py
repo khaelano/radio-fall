@@ -138,7 +138,7 @@ class FakeDetector:
 
     def poll(self, maximum):
         return json.dumps(
-            [{"model_id": "cnn-4s", "score": 0.9, "end_ns": 5, "center_ns": 4}]
+            [{"model_id": "pcspec_gru-4s", "score": 0.9, "end_ns": 5, "center_ns": 4}]
         )
 
     def health(self):
@@ -161,13 +161,13 @@ def test_live_window_hands_the_gateway_between_view_and_detection(
     from fall_detection.apps.live.window import LiveWindow
 
     model_root = tmp_path / "models"
-    (model_root / "cnn").mkdir(parents=True)
-    (model_root / "cnn" / "manifest.json").write_text(
+    (model_root / "pcspec_gru").mkdir(parents=True)
+    (model_root / "pcspec_gru" / "manifest.json").write_text(
         json.dumps(
             {
                 "exports": [
                     {
-                        "model": "cnn",
+                        "model": "pcspec_gru",
                         "duration_seconds": 4,
                         "sha256": "a",
                         "normalizer_sha256": "b",
@@ -176,7 +176,7 @@ def test_live_window_hands_the_gateway_between_view_and_detection(
             }
         )
     )
-    (model_root / "cnn" / "cnn-4s.onnx").touch()
+    (model_root / "pcspec_gru" / "pcspec_gru-4s.onnx").touch()
     args = parser().parse_args(
         ["--output-dir", str(tmp_path / "out"), "--model-root", str(model_root)]
     )
@@ -205,20 +205,20 @@ def test_live_window_hands_the_gateway_between_view_and_detection(
         source_text="gateway",
     )
     try:
-        assert live.model_actions["cnn-4s"].isEnabled()
+        assert live.model_actions["pcspec_gru-4s"].isEnabled()
         # A model without an exported bundle cannot be chosen.
-        assert not live.model_actions["gru-6s"].isEnabled()
+        assert not live.model_actions["pcspec_gru-6s"].isEnabled()
         live.apply()
         assert live.running == () and managers[0].started == 1
         assert live.mode_badge.text() == "LIVE VIEW"
         assert not live.apply_button.isEnabled()
 
-        live.set_selection(["cnn-4s"])
+        live.set_selection(["pcspec_gru-4s"])
         assert live.apply_button.text() == "Start detection"
         live.apply()
         # The live view released the gateway before the detector opened it.
         assert managers[0].stopped == 1
-        assert live.running == ("cnn-4s",) and configs == [["cnn-4s"]]
+        assert live.running == ("pcspec_gru-4s",) and configs == [["pcspec_gru-4s"]]
         assert FakeDetector.instances[0].started == 1
         assert live.pages.currentWidget() is live.detection.widget
         assert live.mode_badge.text().startswith("DETECTING")
@@ -240,10 +240,12 @@ def test_live_selection_text_names_the_next_action():
     from fall_detection.apps.live.window import apply_text, selection_text
 
     assert selection_text(()) == "None — view live data"
-    assert selection_text(("cnn-4s", "gru-4s")) == "cnn-4s +1"
-    assert apply_text((), ("cnn-4s",)) == "Start detection"
-    assert apply_text(("cnn-4s",), ()) == "Switch to live view"
-    assert apply_text(("cnn-4s",), ("gru-4s",)) == "Restart with selection"
+    assert selection_text(("pcspec_gru-4s", "pcspec_gru-4s")) == "pcspec_gru-4s +1"
+    assert apply_text((), ("pcspec_gru-4s",)) == "Start detection"
+    assert apply_text(("pcspec_gru-4s",), ()) == "Switch to live view"
+    assert (
+        apply_text(("pcspec_gru-4s",), ("pctcn-4s",)) == "Restart with selection"
+    )
     assert apply_text(None, ()) == "Start live view"
 
 

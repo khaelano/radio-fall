@@ -251,19 +251,17 @@ mod tests {
         let mut diagnostic = runtime.cpu_diagnostic_peer();
         let mut references = BTreeMap::new();
         let mut sessions = BTreeMap::new();
-        for family in ["cnn", "lstm", "gru"] {
-            let model = root.join(format!("artifacts/model/{family}/{family}-4s.onnx"));
+        for family in ["pcspec_gru"] {
+            let model = root.join(format!("artifacts/model/{family}/{family}-6s.onnx"));
             let profile =
                 std::env::temp_dir().join(format!("radio-worker-{}-{family}", std::process::id()));
             let index = runtime.load(&model, &profile).unwrap();
-            runtime
-                .infer(index, [480, 1964], vec![0.0; 480 * 1964])
-                .unwrap();
+            runtime.infer(index, [83, 65], vec![0.0; 83 * 65]).unwrap();
             let cpu_index = diagnostic.load_unprofiled(&model).unwrap();
             references.insert(
                 family.to_owned(),
                 diagnostic
-                    .infer(cpu_index, [480, 1964], vec![0.0; 480 * 1964])
+                    .infer(cpu_index, [83, 65], vec![0.0; 83 * 65])
                     .unwrap(),
             );
             sessions.insert(family.to_owned(), index);
@@ -273,7 +271,7 @@ mod tests {
             100 + start.elapsed().as_nanos() as u64
         })
         .unwrap();
-        for model in ["cnn", "lstm", "gru"] {
+        for model in ["pcspec_gru"] {
             worker
                 .submit(Job {
                     model_id: model.into(),
@@ -283,26 +281,26 @@ mod tests {
                     finalized_ns: 100,
                     deadline_ns: 10_000_000_000,
                     coverage: [1.0; 4],
-                    frames: 480,
-                    shape: [480, 1964],
-                    input: vec![0.0; 480 * 1964].into(),
+                    frames: 720,
+                    shape: [83, 65],
+                    input: vec![0.0; 83 * 65].into(),
                     front_end_ns: 0,
                     front_end_updates: None,
                 })
                 .unwrap();
         }
         let mut rows = Vec::new();
-        while rows.len() < 3 && start.elapsed().as_secs() < 10 {
+        while rows.is_empty() && start.elapsed().as_secs() < 10 {
             rows.extend(worker.poll(100 + start.elapsed().as_nanos() as u64));
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 1);
         assert!(
             rows.iter()
                 .all(|r| matches!(r.outcome, Outcome::Score { .. }))
         );
         assert_eq!(worker.replacements(), 0);
-        assert_eq!(worker.health().completed_calls, 3);
+        assert_eq!(worker.health().completed_calls, 1);
         for row in &rows {
             assert_eq!(
                 row.provider,
@@ -329,16 +327,16 @@ mod tests {
         }
         worker
             .submit(Job {
-                model_id: "cnn".into(),
+                model_id: "pcspec_gru".into(),
                 generation: 0,
                 start_ns: 100,
                 end_ns: 200,
                 finalized_ns: 200,
                 deadline_ns: 10_000_000_000,
                 coverage: [0.1; 4],
-                frames: 480,
-                shape: [480, 1964],
-                input: vec![0.0; 480 * 1964].into(),
+                frames: 720,
+                shape: [83, 65],
+                input: vec![0.0; 83 * 65].into(),
                 front_end_ns: 0,
                 front_end_updates: None,
             })
@@ -351,7 +349,7 @@ mod tests {
         let rejected = rejected.unwrap();
         assert_eq!(rejected.outcome, Outcome::Unknown("coverage"));
         assert_eq!(rejected.inference_ns, 0);
-        assert_eq!(worker.health().completed_calls, 3);
+        assert_eq!(worker.health().completed_calls, 1);
         worker.stop();
     }
 }

@@ -8,7 +8,7 @@ import pytest
 
 from fall_detection.apps.live import app, calibration
 
-MODEL = "tonepool_tcn-4s"
+MODEL = "pctcn-4s"
 SECOND = 1_000_000_000
 MAXIMUM_AGE = calibration.maximum_age_ns(250, 900)
 SETTLE = 4 * SECOND + MAXIMUM_AGE + calibration.SETTLE_MARGIN_NS
@@ -74,14 +74,14 @@ def test_recorder_scores_windows_overlapping_the_movement():
 
 
 def test_recorder_rejects_movements_it_cannot_score():
-    recorder = calibration.Recorder([MODEL, "cnn-4s"], MAXIMUM_AGE)
-    recorder.update([_row(1, 0.4), _row(1, 0.4, "cnn-4s")], 0, generation=1)
+    recorder = calibration.Recorder([MODEL, "pcspec_gru-4s"], MAXIMUM_AGE)
+    recorder.update([_row(1, 0.4), _row(1, 0.4, "pcspec_gru-4s")], 0, generation=1)
     # One of two models scored no window.
     recorder.begin(50 * SECOND, generation=1)
     recorder.end(55 * SECOND)
-    rows = [_row(51, 0.4), _row(51, None, "cnn-4s")]
+    rows = [_row(51, 0.4), _row(51, None, "pcspec_gru-4s")]
     assert recorder.update(rows, 55 * SECOND + SETTLE, generation=1) is None
-    assert "cnn-4s scored none of 1" in recorder.message
+    assert "pcspec_gru-4s scored none of 1" in recorder.message
     # A restarted acquisition drops the windows of the movement.
     recorder.begin(100 * SECOND, generation=1)
     assert recorder.update([], 101 * SECOND, generation=2) is None
@@ -117,10 +117,10 @@ def test_prediction_log_returns_complete_rows_once(tmp_path):
 
 
 def _config(tmp_path, run, sha="m1", **changes):
-    bundle = tmp_path / "models/tonepool_tcn"
+    bundle = tmp_path / "models/pctcn"
     bundle.mkdir(parents=True, exist_ok=True)
     export = {
-        "model": "tonepool_tcn",
+        "model": "pctcn",
         "duration_seconds": 4,
         "sha256": sha,
         "normalizer_sha256": "n1",
@@ -188,7 +188,7 @@ def test_calibrator_applies_withdraws_and_reloads_thresholds(tmp_path):
         ({"hop_ms": 500}, "hop_ms"),
         ({"minimum_coverage": 0.5}, "minimum_coverage"),
         ({"replay": {"captures": ["x"]}}, "source"),
-        ({"sha": "m2"}, "another tonepool_tcn-4s bundle"),
+        ({"sha": "m2"}, "another pctcn-4s bundle"),
     ]:
         with pytest.raises(ValueError, match=message):
             _calibrator(path).start(_config(tmp_path, "other", **changes))

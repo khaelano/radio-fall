@@ -61,4 +61,4 @@ On 30 November 2026 the integrated `/dev/video1` camera and four receivers
 completed two three-second continuous segments. The sealed archive contained
 61 indexed video frames in one closed segment. The `/dev/video10` phone-camera
 loopback had no active producer during the check. See the
-[verification report](reports/sessions-rewrite-2026-11-30.md).
+verification report.

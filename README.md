@@ -28,7 +28,7 @@ the Rust part is compiled during installation. Choose what to install:
 | use the three commands | `uv sync --extra radio` |
 | also detect falls live | `uv sync --extra radio --extra detect` |
 | also run the analysis notebooks (NVIDIA GPU) | `uv sync --extra analysis --extra radio --extra cuda` |
-| also run the camera comparison (`07_camera_pose`) | `uv sync --extra analysis --extra radio --extra cuda --extra pose` |
+| also run the camera baseline | `uv sync --extra analysis --extra radio --extra cuda --extra pose` |
 
 `uv sync` installs exactly the extras you list, so name all of them each time.
 
@@ -70,9 +70,8 @@ uv run csi-live
 The window opens on the live CSI plots. To detect falls, open the **Model**
 menu in the toolbar, tick a model (`pcspec_gru-6s` is the default choice)
 and press **Start detection**. Choose **None — view live data only** and press
-**Switch to live view** to go back. Before relying on the alarms, calibrate
-them with the person being monitored; see the
-[detector guide](docs/live-fall-detection.md#installation-calibration).
+**Switch to live view** to go back. See the
+[detector guide](docs/live-fall-detection.md).
 
 ### 3. Record a session
 
@@ -121,7 +120,8 @@ radio setup and `--gateway-port <path>` for another USB path.
 | `data/raw/sessions/` | recorded sessions (DVC) |
 | `data/annotations/` | session reviews (Git) |
 | `artifacts/model/` | trained models used for live detection (DVC) |
-| `notebooks/latest/` | preprocessing, training and comparison notebooks |
+| `notebooks/` | preprocessing, training, camera baseline and results |
+| `tools/thesis/` | thesis evaluation, live test and figures |
 | `src/fall_detection/` | Python package: the commands, collection and analysis |
 | `src/native/radio_core/` | Rust: radio acquisition, signal processing, live inference |
 | `src/firmware/radio/` | ESP-IDF firmware for the boards |
@@ -140,8 +140,9 @@ radio setup and `--gateway-port <path>` for another USB path.
   [video recording](docs/video-recording.md).
 - **Detection**: [live detector guide](docs/live-fall-detection.md).
 - **Data**: [dataset format](docs/dataset-format.md).
-- **Analysis and training**: [notebooks](notebooks/README.md), run in order
-  `02_preprocess` → `03_training` → `04`/`05` baselines → `06` comparison.
+- **Analysis and training**: [notebooks](notebooks/README.md), in order, and the
+  [thesis evaluation](docs/thesis-evaluation.md) with its
+  [results](docs/reports/thesis-loso-2026-12-13.md).
 - **Current state and open questions**: [project knowledge](docs/project-knowledge.md).
 
 ## Development
@@ -157,9 +158,9 @@ described in [native processing](docs/rust-radio-pipeline.md).
 
 ## Limitations
 
-- Live detection accuracy, false alarms per hour and alarm latency are not
-  qualified. The models were trained on two participants' sessions and one
-  hour of continuous non-fall data, all in one room.
+- Offline, on held-out subjects, the CSI model reached 0.84 accuracy and the
+  camera model 0.91, in one room with three or four subjects. Live accuracy and
+  alarm latency have not been measured yet.
 - Gateway throughput and four-receiver coverage need further hardware
   qualification at the intended placements.
 - The combined `csi-live` and `csi-sessions` windows and protocol editing are

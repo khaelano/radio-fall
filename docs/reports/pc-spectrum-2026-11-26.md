@@ -1,6 +1,6 @@
 # Principal-component spectrum, 26 November 2026
 
-This report follows the [energy-inputs report](energy-inputs-2026-11-26.md). Its
+This report follows the energy-inputs report. Its
 untrained screens found that the amplitude's 30–60 Hz fluctuations separate falls
 from posture transitions best, while a trained model that sees only overall motion
 energy (`tiny_tcn1`) matched `tonepool_tcn`. Here each receiver's tones are

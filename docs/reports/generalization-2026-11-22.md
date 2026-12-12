@@ -1,6 +1,6 @@
 # Representation, setup confound and cross-session tests, 22 November 2026
 
-This report follows the [all-session comparison](detector-comparison-2026-11-22.md).
+This report follows the all-session comparison.
 It asks three questions: why the baselines scored below our sequence models,
 whether feeding the Hampel-filtered amplitude directly (no squared difference)
 helps, and whether any result survives testing on a session the model never

@@ -18,13 +18,12 @@ experiments in the repository are outside the thesis evaluation.
 | Seeds | 42–46 for both systems (tuning: 42) |
 | Tuning | Random search, 20 configurations, validation balanced log loss |
 
-Settings carried over from the PC-spectrum runs
-(`artifacts/notebooks/diagnostics/20261126-pc-spectrum/`) without being part of
+Settings carried over from the PC-spectrum runs without being part of
 the list above: signed-difference input, burst-centred training and validation
 positives (test windows keep the cue rule), the seed-42 stratified attempt
-split (20 % test, 20 % validation) and `TONEPOOL_CONFIG` (batch 32, 30 epochs,
+split (20 % test, 20 % validation) and `TRAINING_CONFIG` (batch 32, 30 epochs,
 patience 5, gradient clip 1, checkpoint `balanced_log_loss`) for all three CSI
-models. `pctcn_holdouts.py` also trained `pctcn` with `TONEPOOL_CONFIG`.
+models.
 
 Further choices, made on 12 December within the fixed decisions:
 
@@ -49,7 +48,7 @@ every attempt of one subject with their standing session: `("akmal",
 its test share joins training, which leaves about 80:20 training to
 validation by attempt (588:146 to 591:151 per round), `empty_room` included.
 The models, training loop and export are the cells of
-`notebooks/latest/03_training.ipynb`, loaded into the driver's process.
+`notebooks/03_csi_training.ipynb`, loaded into the driver's process.
 
 ```sh
 # Full campaign: 4 rounds x 3 models x 3 windows x (20 tuning + 5 seed runs)
@@ -63,7 +62,7 @@ uv run --no-sync python tools/thesis/csi_evaluation.py loso --rounds akmal \
 the manifest's `resumed` list records the code that continued it.
 
 The driver sets `cache_front_end`: the spectrum front end has no parameters
-and draws no random numbers, so `03_training`'s `SpectrumCache` computes it once
+and draws no random numbers, so `03_csi_training`'s `SpectrumCache` computes it once
 per window and normalizer instead of in every epoch. A training then takes a
 few seconds instead of about a minute. The run of 12 December was started
 without the cache and resumed with it after 67 trainings; ten of those
@@ -96,7 +95,7 @@ bound drops it when its first sample lies up to 1 ms before the cue
 
 ## Camera evaluation
 
-`07_camera_pose.ipynb` runs the same procedure on the three subjects recorded
+`04_camera_pose.ipynb` runs the same procedure on the three subjects recorded
 with video, `khaelano`, `rafly` and `arifki`: three rounds, the CSI windows of
 the default export, the same seed-42 split of these three sessions, burst
 labels, tuning, seeds and metrics. `akmal`, the standing sessions and
@@ -107,11 +106,11 @@ lack the standing attempts (232 per round, 222 for `arifki`; at 6 s 231 for
 ```sh
 uv run --no-sync jupyter nbconvert --to notebook --execute \
     --ExecutePreprocessor.timeout=-1 \
-    notebooks/latest/07_camera_pose.ipynb --output-dir <scratch>
+    notebooks/04_camera_pose.ipynb --output-dir <scratch>
 CAMERA_SMOKE=1 uv run --no-sync jupyter nbconvert ...   # smoke run
 ```
 
-A run writes `artifacts/notebooks/07_camera_pose/<run-id>/` with
+A run writes `artifacts/notebooks/04_camera_pose/<run-id>/` with
 `<round>/<w>s/<model>/seed-<s>-test-predictions.parquet`, `tuning.csv`,
 `best.json`, `runs.csv`, `scenario_errors.csv`, `attempt_counts.csv` and
 `missing_attempts.csv`.
@@ -154,7 +153,7 @@ use `activity_label` (`<start>_to_<end>`, split into start and end activity;
 ```sh
 uv run --no-sync python tools/thesis/aggregate.py \
     --csi artifacts/notebooks/thesis_csi/<run> \
-    --camera artifacts/notebooks/07_camera_pose/<run> --output <dir>
+    --camera artifacts/notebooks/04_camera_pose/<run> --output <dir>
 ```
 
 The script recomputes every run from its saved test windows and checks them
@@ -183,7 +182,7 @@ tuning; the seed-42 model of the best configuration is exported.
 uv run --no-sync python tools/thesis/csi_evaluation.py final --model <m> --window <w>
 ```
 
-The export is `03_training`'s cell: the ONNX head, verified against PyTorch and
+The export is `03_csi_training`'s cell: the ONNX head, verified against PyTorch and
 the Rust front end, published to `artifacts/model/<model>/`. Publishing
 replaces that family's directory; the live detector's default
 (`DEFAULT_MODELS` in `src/fall_detection/apps/live/detection.py` and the Rust
@@ -192,10 +191,10 @@ must be removed if another family is selected. For the camera, run
 
 ```sh
 uv run --no-sync python tools/thesis/camera_final.py \
-    --run artifacts/notebooks/07_camera_pose/<run> --model <m> --window <w>
+    --run artifacts/notebooks/04_camera_pose/<run> --model <m> --window <w>
 ```
 
-which executes `07_camera_pose` without its campaign section (setting
+which executes `04_camera_pose` without its campaign section (setting
 `FINAL_MODEL` in the notebook's last section does the same interactively);
 it writes
 `artifacts/model/camera/` (ONNX, manifest, tuning records and a copy of the

@@ -20,7 +20,7 @@ queue, PHY and slot settings come from the earlier five-minute relay
 qualification. Channel 11 replaces channel 6 after the interactive backlog
 investigation found co-channel traffic and RF timeouts. A five-minute receiver/
 tab-switching viewer run passed on channel 11; camera load and other placements
-remain unqualified. See [the backlog investigation](reports/gateway-preview-backlog-2026-11-03.md).
+remain unqualified. See the backlog investigation.
 These results do not establish reliability at every placement. See [measured results and limits](uart-transmitter-relay.md#verification).
 
 The `connection.gateway_port` identifies the laptop gateway. The

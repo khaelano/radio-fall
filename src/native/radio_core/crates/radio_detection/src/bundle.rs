@@ -40,39 +40,7 @@ pub struct Family {
 }
 
 /// Families with a live-compatible 120 Hz export.
-pub const FAMILIES: [Family; 8] = [
-    Family {
-        name: "cnn",
-        main_operator: "Conv",
-        representation: Representation::SquaredDifference,
-        front_end: false,
-    },
-    Family {
-        name: "lstm",
-        main_operator: "LSTM",
-        representation: Representation::SquaredDifference,
-        front_end: false,
-    },
-    Family {
-        name: "gru",
-        main_operator: "GRU",
-        representation: Representation::SquaredDifference,
-        front_end: false,
-    },
-    // Shared per-tone encoder with a temporal head; its export is mostly Conv.
-    Family {
-        name: "tonepool_tcn",
-        main_operator: "Conv",
-        representation: Representation::SquaredDifference,
-        front_end: false,
-    },
-    // Tone- and receiver-averaged motion energy with a small temporal network.
-    Family {
-        name: "tiny_tcn1",
-        main_operator: "Conv",
-        representation: Representation::SquaredDifference,
-        front_end: false,
-    },
+pub const FAMILIES: [Family; 3] = [
     // Per-window principal components and their STFT power (computed by the
     // Rust front end), then a GRU; the export is the head only.
     Family {
@@ -276,22 +244,11 @@ mod tests {
                 continue;
             }
             let exports = inspect_exports(&root.join(family.name)).unwrap();
-            // Newer families publish one model each so far (pcspec_gru at 6 s).
-            assert_eq!(
-                exports.len(),
-                if ["tonepool_tcn", "tiny_tcn1", "pcspec_gru"].contains(&family.name) {
-                    1
-                } else {
-                    3
-                }
-            );
+            assert!(!exports.is_empty());
         }
     }
     #[test]
     fn family_of_resolves_ids_including_underscored_names() {
-        assert_eq!(family_of("tonepool_tcn-4s").unwrap().main_operator, "Conv");
-        assert_eq!(family_of("tiny_tcn1-4s").unwrap().main_operator, "Conv");
-        assert_eq!(family_of("gru-6s").unwrap().main_operator, "GRU");
         let pcspec = family_of("pcspec_gru-6s").unwrap();
         assert!(pcspec.front_end);
         assert_eq!(pcspec.representation, Representation::SignedDifference);
@@ -302,9 +259,9 @@ mod tests {
         }
         assert_eq!(family_of("pcspec_lstm-4s").unwrap().main_operator, "LSTM");
         assert_eq!(family_of("pctcn-4s").unwrap().main_operator, "Conv");
-        assert!(family_of("tonepool_tcn").is_none());
+        assert!(family_of("pctcn").is_none());
         assert!(family_of("unknown-4s").is_none());
-        assert_eq!(MAX_MODELS, 24);
+        assert_eq!(MAX_MODELS, 9);
     }
 
     #[test]

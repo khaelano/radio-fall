@@ -44,7 +44,7 @@ examples:
   csi-live --models pcspec_gru-6s          start with fall detection
   csi-live --replay-capture DIR --backend cpu
                                            replay a recorded capture through a model
-  csi-live --headless --models cnn-4s --duration 30
+  csi-live --headless --models pcspec_gru-6s --duration 30
                                            print scores as JSON lines, no window
 
 In the window, the Model menu switches between the live view (no model) and

@@ -136,7 +136,7 @@ manifests with one log. It publishes the archive after verification. The
 all 2,080 per-receiver packet tables across 521 attempts in four non-empty
 archives. Seven converted archives were published locally. The untouched
 source archives, including the November 18 collector check, are tracked by
-`data/old_raw.dvc`. See the [verification report](reports/sessions-rewrite-2026-11-30.md).
+`data/old_raw.dvc`. See the verification report.
 
 DVC tracks the raw archives and reusable derived datasets. Use the corresponding
 `.dvc` files to identify the data version. Keep original archives, working

@@ -13,26 +13,15 @@ from fall_detection.apps.live import detection
 ROOT = Path(__file__).resolve().parents[3]
 CAPTURE = ROOT / "data/experiments/detector/native-capture-20261112-c"
 MODELS = ROOT / "artifacts/model"
-# Deployed model and the saved normalizer its inputs must match.
-NORMALIZERS = {
-    "cnn-4s": "cnn/normalizer-4s.npz",
-    "tonepool_tcn-4s": "tonepool_tcn/normalizer-4s.npz",
-    "tiny_tcn1-4s": "tiny_tcn1/normalizer-4s.npz",
-    "pcspec_gru-6s": "pcspec_gru/normalizer-6s.npz",
-}
-# Models that read the signed difference instead of the default representation.
-SIGNED = {"pcspec_gru-6s"}
-# Models whose Rust logits are checked against ONNX Runtime on the same inputs.
-CHECKED_LOGITS = ("tonepool_tcn-4s", "tiny_tcn1-4s", "pcspec_gru-6s")
-# Models whose ONNX head reads the principal-component spectrum front end's
-# frame features, recomputed here from the saved window.
-FRONT_END = {"pcspec_gru-6s"}
+MODEL = "pcspec_gru-6s"
+NORMALIZER = MODELS / "pcspec_gru/normalizer-6s.npz"
+FRAMES = 720
 
 
 def _offline_inputs(
     capture: Path,
-) -> tuple[int, int, np.ndarray, np.ndarray, np.ndarray]:
-    """Recompute aligned log1p squared and signed differences offline."""
+) -> tuple[int, int, np.ndarray, np.ndarray]:
+    """Recompute the aligned signed difference offline."""
     from fall_detection._radio_native import prepare_magnitude, read_envelopes
 
     from fall_detection.analysis.preprocessing.amplitude import hampel_subcarriers
@@ -40,7 +29,6 @@ def _offline_inputs(
         align_samples,
         sequence_offsets,
     )
-    from fall_detection.analysis.sequence.transforms import squared_difference
 
     config = (capture / "radio.cgcf").read_bytes()
     receivers = [
@@ -93,22 +81,20 @@ def _offline_inputs(
         min_periods=5,
         threshold=3.0,
     )
-    signal = np.log1p(squared_difference(filtered)).astype(np.float32)
-    # As 20261125-signed-difference/export_signed.py: float64 difference, then float32.
+    # As 02_preprocess: float64 difference, then float32.
     signed = np.full(filtered.shape, np.nan, np.float32)
     signed[1:] = filtered[1:] - filtered[:-1]
     # Live windows may extend past the last recorded sample.
     padding = np.full((1000, 980), np.nan, np.float32)
-    signal = np.concatenate((signal, padding))
     signed = np.concatenate((signed, padding))
     presence = np.concatenate((presence, np.zeros((1000, 4), dtype=bool)))
-    return anchor, lowest, signal, signed, presence
+    return anchor, lowest, signed, presence
 
 
 @pytest.mark.skipif(
     not CAPTURE.is_dir()
     or detection.runtime_library() is None
-    or not all((MODELS / path).parent.is_dir() for path in NORMALIZERS.values()),
+    or not NORMALIZER.is_file(),
     reason="needs the DVC capture and models and an ONNX Runtime library",
 )
 def test_native_replay_matches_offline_preprocessing(tmp_path):
@@ -122,7 +108,7 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
         "model_root": str(MODELS),
         "core_library": str(detection.runtime_library()),
         "backend": "cpu",
-        "models": list(NORMALIZERS),
+        "models": [MODEL],
         "output_dir": str(output),
         "save_inputs": True,
         "preview": True,
@@ -134,7 +120,7 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
         while json.loads(detector.health())["running"] and time.monotonic() < deadline:
             time.sleep(0.05)
         health = json.loads(detector.health())
-        preview = detector.preview("cnn-4s")
+        preview = detector.preview(MODEL)
     finally:
         detector.stop()
     assert health["state"] == "finished", health
@@ -157,14 +143,12 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
                 "preprocessing deadline exceeded",
             }
 
-    anchor, lowest, signal, signed, presence = _offline_inputs(CAPTURE)
-    normalizers = {
-        model: Normalizer.load(MODELS / path) for model, path in NORMALIZERS.items()
-    }
+    anchor, lowest, signed, presence = _offline_inputs(CAPTURE)
+    normalizer = Normalizer.load(NORMALIZER)
     index = [
         json.loads(line) for line in (output / "inputs.jsonl").read_text().splitlines()
     ]
-    # Saved windows are [frames, 1964] each, with frames per entry (4 s and 6 s).
+    # Saved windows are [frames, 1964] each, with frames per entry.
     flat = np.fromfile(output / "inputs.f32", dtype="<f4")
     bounds = np.cumsum([0] + [entry["frames"] * 1964 for entry in index])
     assert bounds[-1] == flat.size
@@ -176,14 +160,11 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
     for entry, native in zip(index, tensors):
         frames = entry["frames"]
         start = (entry["first_sequence"] - anchor) % 2**32 - lowest
-        source = signed if entry["model_id"] in SIGNED else signal
-        values = source[start : start + frames]
+        values = signed[start : start + frames]
         mask = np.isfinite(values)
         reference = np.concatenate(
             (
-                normalizers[entry["model_id"]].transform(
-                    np.where(mask, values, 0), mask
-                ),
+                normalizer.transform(np.where(mask, values, 0), mask),
                 presence[start : start + frames].astype(np.float32),
             ),
             axis=-1,
@@ -191,48 +172,35 @@ def test_native_replay_matches_offline_preprocessing(tmp_path):
         np.testing.assert_array_equal(native, reference)
 
     # Independent inference on the saved inputs must reproduce the Rust logits;
-    # front-end models' features are recomputed from the saved window with the
-    # same native front end, without the live stream's state.
+    # the frame features are recomputed from the saved window with the same
+    # native front end, without the live stream's state.
     from fall_detection._radio_native import PcSpectrumFrontEnd
 
     ort = pytest.importorskip("onnxruntime")
-    front_ends = {}
-    sessions = {
-        model: ort.InferenceSession(
-            str(MODELS / model.rsplit("-", 1)[0] / f"{model}.onnx"),
-            providers=["CPUExecutionProvider"],
-        )
-        for model in CHECKED_LOGITS
-    }
-    logits = {
-        (row["model_id"], row["end_ns"]): row["logit"]
-        for row in rows
-        if row["state"] == "score"
-    }
-    compared = dict.fromkeys(CHECKED_LOGITS, 0)
+    session = ort.InferenceSession(
+        str(MODELS / "pcspec_gru" / f"{MODEL}.onnx"),
+        providers=["CPUExecutionProvider"],
+    )
+    front_end = PcSpectrumFrontEnd(FRAMES)
+    logits = {row["end_ns"]: row["logit"] for row in rows if row["state"] == "score"}
+    compared = 0
     for entry, native in zip(index, tensors):
-        logit = logits.get((entry["model_id"], entry["end_ns"]))
-        if entry["model_id"] in sessions and logit is not None:
-            session = sessions[entry["model_id"]]
-            onnx_input = native
-            if entry["model_id"] in FRONT_END:
-                front_end = front_ends.setdefault(
-                    len(native), PcSpectrumFrontEnd(len(native))
-                )
-                raw, _, _ = front_end.features(np.ascontiguousarray(native).tobytes())
-                onnx_input = np.frombuffer(raw, np.float32).reshape(-1, 65)
-            expected = session.run(["fall_logit"], {"input": onnx_input[None]})[0][0]
-            assert logit == pytest.approx(expected, abs=1e-4)
-            compared[entry["model_id"]] += 1
-    assert all(compared.values()), compared
+        logit = logits.get(entry["end_ns"])
+        if logit is None:
+            continue
+        raw, _, _ = front_end.features(np.ascontiguousarray(native).tobytes())
+        features = np.frombuffer(raw, np.float32).reshape(1, -1, 65)
+        expected = session.run(["fall_logit"], {"input": features})[0][0]
+        assert logit == pytest.approx(expected, abs=1e-4)
+        compared += 1
+    assert compared
 
     metadata, raw, model_input = preview
     metadata = json.loads(metadata)
-    cnn = [i for i, entry in enumerate(index) if entry["model_id"] == "cnn-4s"]
-    assert metadata["frames"] == 480
-    assert metadata["end_ns"] == index[cnn[-1]]["end_ns"]
-    magnitudes, signals = detection.preview_images(raw, model_input, 480)
-    assert magnitudes.shape == signals.shape == (480, 980)
+    assert metadata["frames"] == FRAMES
+    assert metadata["end_ns"] == index[-1]["end_ns"]
+    magnitudes, signals = detection.preview_images(raw, model_input, FRAMES)
+    assert magnitudes.shape == signals.shape == (FRAMES, 980)
     np.testing.assert_array_equal(
-        np.frombuffer(model_input, dtype="<f4").reshape(480, 1964), tensors[cnn[-1]]
+        np.frombuffer(model_input, dtype="<f4").reshape(FRAMES, 1964), tensors[-1]
     )

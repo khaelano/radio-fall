@@ -82,18 +82,9 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "requires local DVC model artifacts"]
-    fn load_current_export_normalizers() {
+    fn load_current_export_normalizer() {
         let root =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../artifacts/model");
-        for model in ["cnn", "lstm", "gru"] {
-            for duration in [2, 4, 6] {
-                let path = root.join(model).join(format!("normalizer-{duration}s.npz"));
-                Normalizer::load(&path)
-                    .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            }
-        }
-        Normalizer::load(&root.join("tonepool_tcn/normalizer-4s.npz")).unwrap();
-        Normalizer::load(&root.join("tiny_tcn1/normalizer-4s.npz")).unwrap();
         Normalizer::load(&root.join("pcspec_gru/normalizer-6s.npz")).unwrap();
     }
     #[test]

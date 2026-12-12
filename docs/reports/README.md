@@ -1,11 +1,16 @@
-# Research and engineering reports
+# Reports
 
-These are dated experiment records. Use the [guides](../README.md) for current
-operating instructions.
+Dated records: they describe the code and data of their day and are not updated.
+Commands and paths in them may no longer exist. Reports on retired approaches
+were removed on 13 December 2026 and remain in Git history.
 
-- **Radio:** `ble-c6-*` (BLE delivery, quality, timing); `espnow-*` (gateway transport, scheduling, throughput, endurance); `gateway-*`, `receiver-expiry-*`, and `usb-reference-overload-*` (buffering and recovery); `loss-15min-*` and `room-transport-*` (measured delivery).
-- **Models:** [fall model pilots](fall-model-pilots.md); `live-model-diagnosis-*` and `phase-model-evaluation-*` (model diagnosis and collection phases); [FallDeFi](falldefi-smoke-2026-11-22.md) and [WiFall](wifall-smoke-2026-11-22.md) smoke runs (one session); [sequence models and baselines on all sessions](detector-comparison-2026-11-22.md); [representation, setup confound and cross-session tests](generalization-2026-11-22.md); [tone-averaged input across sessions](tone-pooling-2026-11-23.md); [spectrograms, quiet baseline and motion-energy models](energy-inputs-2026-11-26.md); [principal-component spectrum models and a live plan](pc-spectrum-2026-11-26.md); [evaluation of `pcspec_gru`](pcspec-gru-evaluation-2026-11-26.md) (per activity, against FallDeFi, emulated live calibration, delay and idle alarms); [`pcspec_gru` with a causal quiet floor](pcspec-quiet-floor-2026-11-26.md) (no gain; thresholds stay person-specific); [threshold metrics of `pcspec_gru` and the 4 s CNN](pcspec-cnn-metrics-2026-11-27.md) (accuracy, precision, recall, F1 and confusion matrices on held-out sessions and the random split); [cue timing of the 30 November session](cue-timing-2026-12-01.md) (1 s / 3 s countdown and recovery, the `rafly` holdout, cutting the earlier sessions to that timing); [camera pose model against the CSI model](camera-pose-2026-12-01.md) (`khaelano` and `rafly` holdouts, threshold cues, camera view); [the `arifki` holdout and training with `arifki`](arifki-evaluation-2026-12-02.md) (five seeds, paired with/without on the other holdouts, why FallDeFi cannot score 1 s countdowns); [the empty-room and standing sessions in training](static-sessions-2026-12-02.md) (no measurable change in fall detection, silent on stillness, alarms when moving into position); [fast non-fall movement and 6 s windows](random-activity-2026-12-03.md) (the live model alarmed on fast movement; 4 s training could not fit it, 6 s with a 5× weight cut alarms about fivefold); [thesis leave-one-subject-out results](thesis-loso-2026-12-13.md) (CSI and camera models at a fixed threshold of 0.5, the selected and deployed models).
-- **Native detector:** `native-capture-*` (gateway acquisition and journals), `native-webgpu-smoke-*` (GPU runtime), `native-replay-*` (real-time replay and preprocessing parity), [`live-tonepool-*`](live-tonepool-2026-11-24.md) (the `tonepool_tcn` live path and its checks), [`live-tiny-tcn-*`](live-tiny-tcn-2026-11-26.md) (the `tiny_tcn1` live path and its checks), [`live-pcspec-*`](live-pcspec-2026-11-26.md) (the `pcspec_gru` live path with its Rust front end, and its checks; [3 December bundle](live-pcspec-2026-12-03.md) on all nine datasets; [6 s bundle](live-pcspec-6s-2026-12-03.md) on all ten, now the default model), [`live-calibration-*`](live-calibration-2026-11-24.md) (the threshold calibration and its test under live conditions), and [`live-replay-*`](live-replay-evaluation-2026-11-25.md) (the real detector on the recorded sessions).
-- **Sequence analysis:** `gpu-sequence-tuning-*`, `pytorch-cpu-vs-tinygrad-*`, `sequence-optimization-*`, `sequence-segment-store-*`, `tinygrad-training-optimization-*`, and `amplitude-sequence-*`.
-- **Storage:** [session format-3 migration and hardware check](sessions-rewrite-2026-11-30.md), [typed frame storage and version-3 archives](storage-layout-migration-2026-11-13.md) (equivalence with the CSV sidecars, archive sizes, and limits).
-- **Architecture:** [rehaul status on 13 November 2026](architecture-rehaul-status-2026-11-13.md) (unfinished work after the host-side simplification).
+| Report | Content |
+| --- | --- |
+| [Thesis results](thesis-loso-2026-12-13.md) | Both systems, leave one subject out; selected models |
+| [PC spectrum](pc-spectrum-2026-11-26.md) | Where the CSI models' input comes from |
+| [`pcspec_gru` evaluation](pcspec-gru-evaluation-2026-11-26.md) | First detailed evaluation |
+| [Live PC spectrum](live-pcspec-2026-11-26.md) | Rust front end and its checks |
+| [Generalization](generalization-2026-11-22.md) | Why random splits mislead |
+| [Cue timing](cue-timing-2026-12-01.md), [`arifki`](arifki-evaluation-2026-12-02.md), [static sessions](static-sessions-2026-12-02.md), [random activity](random-activity-2026-12-03.md) | The later sessions |
+| [Camera pose](camera-pose-2026-12-01.md) | First camera comparison |
+| [Gateway endurance](espnow-endurance-2026-11-03.md), [15-minute loss](loss-15min-2026-11-04.md), [room transport](room-transport-2026-11-04.md) | Radio delivery |

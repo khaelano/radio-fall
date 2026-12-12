@@ -52,7 +52,7 @@ cuda = [
     "onnxruntime>=1.20",
     "onnxscript>=0.5",
 ]
-# Camera pose estimation for the camera comparison (07_camera_pose); combine
+# Camera pose estimation for the camera baseline (04_camera_pose); combine
 # with cuda (or train) so torch and torchvision come from the matching index.
 pose = [
     "ultralytics>=8.4.174",

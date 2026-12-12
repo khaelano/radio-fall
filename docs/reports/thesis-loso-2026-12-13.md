@@ -7,7 +7,7 @@ round (20 configurations, seed 42) and trained with seeds 42–46. Rates are mea
 seeds per subject, then mean ± sample SD over subjects (CSI 4, camera 3).
 
 Runs: CSI `artifacts/notebooks/thesis_csi/loso-20261212` (900 trainings), camera
-`artifacts/notebooks/07_camera_pose/20261212T170457688295Z` (without the ten
+`artifacts/notebooks/04_camera_pose/20261212T170457688295Z` (without the ten
 `arifki` falls that have no video), tables and confusion matrices
 `artifacts/notebooks/thesis_csi/aggregate-20261213`. No rate was undefined.
 

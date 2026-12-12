@@ -48,7 +48,7 @@ value limits immediate host-ACK forwarding by age of receiver activity; skipped
 ACKs remain cached for receiver polling. This is an activity heuristic, not a
 verified channel lease. The selected window and diagnostic counters appear in
 gateway status. Reconfigure cached build directories after adding Kconfig
-options. See [measured burst/ACK results](../../../docs/reports/espnow-burst-ack-2026-11-02.md)
+options. See measured burst/ACK results
 before selecting experimental firmware. No change is enabled by default.
 
 ## Reset and USB diagnostics
@@ -87,7 +87,7 @@ maximum transport version; the gateway also reports negotiated `backhaul_mcs`.
 CGCF-v6 selects HT20 MCS0–3 without changing the HE20 MCS0 sensing link. The
 explicit 120 Hz profile requires updated C5 firmware and profile schema v2;
 restore an 80 Hz profile before returning to older application binaries.
-See [throughput experiments](../../../docs/reports/espnow-throughput-2026-11-02.md) for
+See throughput experiments for
 measurements and qualification limits. Builds and single-receiver probes do not
 qualify four receivers or detector accuracy.
 

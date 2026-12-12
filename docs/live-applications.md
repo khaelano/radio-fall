@@ -64,7 +64,7 @@ spread across ticks (at most 16 records / about 8 ms per tick), so receiver
 switches do not prepare a whole window at once. Old receiver traces are cleared
 while the next window prepares. Optional plotting pauses while more than 512
 accepted records await Python delivery; acquisition, journaling and ACKs do not
-wait for Python. See the [live backlog investigation](reports/gateway-preview-backlog-2026-11-03.md)
+wait for Python. See the live backlog investigation
 for the earlier USB-queue policy and the
 [native processing design](rust-radio-pipeline.md) for thread ownership.
 Buffer receive counts
@@ -120,7 +120,7 @@ These tests do not exercise radio timing, USB behavior or firmware.
 and back with scripted inputs. `tests/apps/sessions/test_app.py` exercises the
 collection console, library and review in Qt. A separate ten-trial simulation
 covers crash, resume, sealing and analysis. The
-[verification report](reports/sessions-rewrite-2026-11-30.md) describes the live
+verification report describes the live
 four-receiver capture and camera check.
 
 A local offscreen comparison on 3 November 2026 used 1,200 synthetic HE20 records,

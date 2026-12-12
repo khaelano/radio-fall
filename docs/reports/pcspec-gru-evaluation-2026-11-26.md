@@ -126,7 +126,7 @@ On the common attempts, `tonepool_tcn` (+0.06 and +0.05) and `tiny_tcn1` (+0.09
 and +0.03) also exceeded FallDeFi, but only `tiny_tcn1` on `akmal` excluded zero;
 `pcspec_gru`'s intervals exclude zero in all four comparisons. FallDeFi's own
 trace rule reached balanced accuracy 0.68 (`akmal`) and 0.71 (`khaelano`) on the
-common attempts ([tone-pooling report](tone-pooling-2026-11-23.md)).
+common attempts (tone-pooling report).
 
 ## Under live conditions (emulated)
 
@@ -219,7 +219,7 @@ set, range over the two tests of each session:
 From the main burst peak of each detected fall to the end of its first alarming
 window (prompted 10; medians over the pooled detected falls of 200 sets, then the
 median over seeds). The live detector publishes a window about 1.2 s after its
-end ([replay report](live-replay-evaluation-2026-11-25.md)), which these figures
+end (replay report), which these figures
 do not include.
 
 | Test | `tonepool_tcn`: median (10th–90th percentile) | `tiny_tcn1` | `pcspec_gru` |

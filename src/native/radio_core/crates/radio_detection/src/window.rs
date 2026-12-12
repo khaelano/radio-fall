@@ -269,18 +269,18 @@ mod tests {
         };
         assert!(
             prepared()
-                .into_job("cnn-2s".into(), &timing, 2_999_999_999, 250_000_000)
+                .into_job("pctcn-2s".into(), &timing, 2_999_999_999, 250_000_000)
                 .is_err()
         );
         let job = prepared()
-            .into_job("cnn-2s".into(), &timing, 3_000_000_000, 250_000_000)
+            .into_job("pctcn-2s".into(), &timing, 3_000_000_000, 250_000_000)
             .unwrap();
         assert_eq!(job.end_ns, 2_000_000_000);
         assert_eq!(job.finalized_ns, 3_000_000_000);
         assert_eq!(job.deadline_ns, 3_500_000_000);
         assert!(
             prepared()
-                .into_job("cnn-2s".into(), &timing, 3_500_000_001, 250_000_000)
+                .into_job("pctcn-2s".into(), &timing, 3_500_000_001, 250_000_000)
                 .is_err()
         );
     }

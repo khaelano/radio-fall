@@ -21,21 +21,10 @@ import numpy as np
 
 # Model IDs of the live-compatible exports. The Rust bundle loader is the
 # authority on families; a model whose bundle is absent fails at start.
-MODELS = (
-    *(
-        f"{family}-{duration}s"
-        for family in ("cnn", "lstm", "gru")
-        for duration in (2, 4, 6)
-    ),
-    "tonepool_tcn-4s",
-    "tiny_tcn1-4s",
-    # Rust principal-component spectrum front end, then an ONNX GRU, LSTM or
-    # temporal-convolution head; a family is published once a run selects it.
-    *(
-        f"{family}-{duration}s"
-        for family in ("pcspec_gru", "pcspec_lstm", "pctcn")
-        for duration in (2, 4, 6)
-    ),
+MODELS = tuple(
+    f"{family}-{duration}s"
+    for family in ("pcspec_gru", "pcspec_lstm", "pctcn")
+    for duration in (2, 4, 6)
 )
 DEFAULT_MODELS = ("pcspec_gru-6s",)
 DETECTOR_OUTPUT_ROOT = Path("data/experiments/detector")

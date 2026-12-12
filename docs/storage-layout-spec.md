@@ -240,6 +240,6 @@ written as Parquet sidecars.
 ## Migration and verification
 
 The November 30 migration validated the attempt and phase records and per-receiver
-packet tables against the previous analysis loader. See the [verification report](reports/sessions-rewrite-2026-11-30.md).
+packet tables against the previous analysis loader. See the verification report.
 The November 13 journal and archive benchmarks are retained in the
-[earlier migration report](reports/storage-layout-migration-2026-11-13.md).
+earlier migration report.

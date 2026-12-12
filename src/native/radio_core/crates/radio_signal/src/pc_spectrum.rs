@@ -10,8 +10,8 @@
 //! weights), summed over the five components, as log power in bins 1-32. Frames
 //! with at least 60 % usable samples count; mean and maximum over counting
 //! receivers plus their share give `[stft_frames, 65]`. This is
-//! `PCSpectrum.frame_features` in evaluation mode
-//! (`artifacts/notebooks/diagnostics/20261126-pc-spectrum/pcspec_holdouts.py`).
+//! `TorchPCSpectrum.frame_features` in evaluation mode
+//! (`notebooks/03_csi_training.ipynb`).
 //!
 //! Exact path, kept fast: the per-receiver sums behind the covariance are float64
 //! and, when consecutive windows overlap bit for bit, updated with only the

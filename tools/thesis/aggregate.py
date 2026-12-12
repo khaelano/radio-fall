@@ -244,7 +244,7 @@ def main() -> None:
     confusion = confusion_totals(runs)
     tested = runs.group_by([*COMBINATION, "subject"]).agg(pl.col("attempts").first())
     tested = tested.group_by(COMBINATION).agg(pl.col("attempts").sum().alias("tested"))
-    confusion = confusion.join(tested, on=list(COMBINATION))
+    confusion = confusion.join(tested, on=list(COMBINATION)).sort(COMBINATION)
     mismatch = confusion.filter((pl.col("attempts") - pl.col("tested")).abs() > 1e-9)
     if mismatch.height:
         raise SystemExit(f"Confusion totals differ from tested attempts:\n{mismatch}")

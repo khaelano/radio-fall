@@ -19,11 +19,10 @@ def test_parser_starts_in_live_view_and_recommends_the_best_model():
     # No model selected: the window opens on the live CSI dashboard.
     assert args.models == []
     assert detection.DEFAULT_MODELS == ("pcspec_gru-6s",)
-    # The earlier sequence models stay selectable next to it.
-    assert {"tonepool_tcn-4s", "tiny_tcn1-4s", "pcspec_gru-6s", "cnn-4s"} <= set(
-        detection.MODELS
-    )
-    assert app.parser().parse_args(["--models", "cnn-4s"]).models == ["cnn-4s"]
+    assert {"pcspec_gru-6s", "pcspec_lstm-4s", "pctcn-2s"} <= set(detection.MODELS)
+    assert app.parser().parse_args(["--models", "pcspec_gru-4s"]).models == [
+        "pcspec_gru-4s"
+    ]
 
 
 def test_native_headless_polls_results_and_stops_on_failure(monkeypatch, capsys):
@@ -35,7 +34,7 @@ def test_native_headless_polls_results_and_stops_on_failure(monkeypatch, capsys)
 
         def poll(self, maximum):
             assert maximum == 64
-            return json.dumps([{"model_id": "cnn-4s", "score": 0.4}])
+            return json.dumps([{"model_id": "pcspec_gru-4s", "score": 0.4}])
 
         def health(self):
             return json.dumps({"error": "device lost"})
@@ -48,7 +47,7 @@ def test_native_headless_polls_results_and_stops_on_failure(monkeypatch, capsys)
     with pytest.raises(RuntimeError, match="device lost"):
         detection.run_headless(SimpleNamespace(duration=None))
     assert calls == ["start", "stop"]
-    assert '"model_id": "cnn-4s"' in capsys.readouterr().out
+    assert '"model_id": "pcspec_gru-4s"' in capsys.readouterr().out
 
 
 def test_native_config_uses_model_files_and_wire_configuration_only(
@@ -88,7 +87,7 @@ def test_each_detector_start_gets_a_fresh_run_directory_below_output_dir(tmp_pat
             "--output-dir",
             str(tmp_path / "runs"),
             "--models",
-            "cnn-4s",
+            "pcspec_gru-4s",
         ]
     )
     first = Path(detection.build_config(args)["output_dir"])
@@ -105,17 +104,17 @@ def test_missing_native_runtime_explains_the_detect_extra(tmp_path):
     problem = detection.inference_problem(args)
     assert problem is not None and "--extra detect" in problem
     with pytest.raises(ValueError, match="ONNX Runtime"):
-        detection.build_config(args, ["cnn-4s"])
+        detection.build_config(args, ["pcspec_gru-4s"])
 
 
 def test_model_bundle_presence_follows_the_family_folder(tmp_path):
-    folder = tmp_path / "tonepool_tcn"
+    folder = tmp_path / "pctcn"
     folder.mkdir()
     (folder / "manifest.json").write_text("{}")
-    assert not detection.model_bundle_present(tmp_path, "tonepool_tcn-4s")
-    (folder / "tonepool_tcn-4s.onnx").touch()
-    assert detection.model_bundle_present(tmp_path, "tonepool_tcn-4s")
-    assert not detection.model_bundle_present(tmp_path, "cnn-4s")
+    assert not detection.model_bundle_present(tmp_path, "pctcn-4s")
+    (folder / "pctcn-4s.onnx").touch()
+    assert detection.model_bundle_present(tmp_path, "pctcn-4s")
+    assert not detection.model_bundle_present(tmp_path, "pcspec_gru-4s")
 
 
 def test_native_config_replay_needs_no_radio_settings(tmp_path):
@@ -132,7 +131,7 @@ def test_native_config_replay_needs_no_radio_settings(tmp_path):
             "--replay-speed",
             "2",
             "--models",
-            "cnn-4s",
+            "pcspec_gru-4s",
         ]
     )
     configuration = detection.build_config(args)
@@ -147,7 +146,7 @@ def test_native_config_replay_needs_no_radio_settings(tmp_path):
 
 def test_main_dispatches_headless_runs_to_the_native_detector(monkeypatch):
     monkeypatch.setattr(app, "run_headless", lambda args: 17)
-    assert app.main(["--headless", "--models", "cnn-4s"]) == 17
+    assert app.main(["--headless", "--models", "pcspec_gru-4s"]) == 17
 
 
 def test_headless_needs_a_model(capsys):

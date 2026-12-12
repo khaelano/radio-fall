@@ -70,7 +70,7 @@ with the complete new inventory as well. Its stored peer list is checked against
 the run configuration. The sensing-profile fingerprint covers radio settings and
 transmitter identity, so an unchanged fingerprint does not prove the receiver
 list is current. The transport fingerprint includes the ordered roster.
-See [the four-receiver hardware report](reports/espnow-four-receivers-2026-11-02.md).
+See the four-receiver hardware report.
 
 ## Scheduling and deadlines
 
@@ -187,7 +187,7 @@ All roles must support CGCF-v5. USB preflight checks transmitter and gateway
 capabilities before starting sensing; receivers establish readiness only after
 accepting the configuration over 5 GHz. Older receivers cannot accept v5 and
 prevent acquisition readiness. Existing v1–v4 policies/fingerprints retain their
-ACK behavior. See [ACK-less implementation and measurements](reports/espnow-ackless-2026-11-02.md).
+ACK behavior. See ACK-less implementation and measurements.
 
 Each run adds `transport/gateway/<run-id>/manifest.json`, `envelopes.bin`,
 `events.jsonl` and `availability.jsonl`. Sessions recorded before 18 November
@@ -243,7 +243,7 @@ decoding is reused after validation, and phase views use cached scalar I/Q means
 The host journals rejected reference rounds as `transmitter_round_rejected`
 with expected/received sequences and raw bytes, and counter changes as
 `transmitter_log_loss`. Strict sequence/CRC/boot checks remain active. See the
-[viewer overload diagnosis](reports/usb-reference-overload-2026-11-03.md) for the visible
+viewer overload diagnosis for the visible
 five-minute retest and the separate gateway USB forwarding loss still observed.
 
 Gateway USB now has its own read thread and bounded RAM FIFO: 256 KiB / 256
@@ -254,7 +254,7 @@ boundary. Arrival timestamps come from the read completing the frame, while
 acceptance timestamps include subsequent queueing and recording. Overflow or
 stale queued work fails acquisition explicitly. `gateway_host_buffer` events
 record occupancy, high-water marks, queue wait and consumed groups; manifests
-pin the host limits. See the [buffering measurements](reports/gateway-usb-buffer-2026-11-03.md)
+pin the host limits. See the buffering measurements
 for zero observed USB forwarding errors in the bulk-read trial, its passing
 rate/latency checks and separate receiver queue criterion failure.
 
@@ -269,7 +269,7 @@ and I/O ingress drops. `Expired` is the separate record-lifetime counter.
 It can include receiver-side copies of records already stored on the laptop;
 it is not a unique missing-record count. A receiver ACK-less completion race
 inflated that counter until the upload-admission ownership fix. See the
-[retention investigation](reports/receiver-expiry-2026-11-03.md) for deployment status
+retention investigation for deployment status
 and the distinction between owned-copy and unsent expiry.
 `Send errors` combines firmware submission errors and MAC failures, including
 control traffic; it is not a count of unaccepted host batches. Detailed tooltips
@@ -289,14 +289,14 @@ experiment are implemented behind build settings. They leave protocol versions,
 record encoding and normal defaults unchanged. The mixed four-radio screens
 improved rx-1 delivery with the worker but did not qualify throughput; fewer
 gateway ACK failures alone did not improve delivered rate. See
-[burst/ACK measurements and limits](reports/espnow-burst-ack-2026-11-02.md).
+burst/ACK measurements and limits.
 
 Larger 80/100/125 ms windows and higher per-turn record limits are separate,
 explicit experiments requested to amortize switching overhead. A paced
 single-receiver comparison improved delivery but stayed below 50 records/s;
 four-radio results are not inferred. A timing-only model displays one-owner
 grants and lost-return suspension without generating CSI. See
-[bulk-window results and model assumptions](reports/espnow-bulk-timing-2026-11-02.md).
+bulk-window results and model assumptions.
 
 Decision (1 November 2026): retain the current gateway/2.4 GHz host-acceptance
 ACK path and prioritize small, measured changes. Earlier next-grant announcement,
@@ -304,7 +304,7 @@ bounded ACK polls and faster return-notice retry are implemented; switching
 reserves and qualification criteria remain intact. A callback-based send-wait
 experiment was reverted after a regressive screen. The matched single-receiver
 pair improved delivery/median latency but did not shorten observed blank periods
-or pass qualification. See [the incremental test report](reports/espnow-incremental-2026-11-01.md).
+or pass qualification. See the incremental test report.
 
 Deferred fallback: route processor acceptance ACKs through transmitter USB and
 then 5 GHz sensing/control packets, allowing receivers to await acceptance on
@@ -359,5 +359,5 @@ interlock and timing guards are retained. A sustained paced single receiver
 exceeded the 80-record/s average target with stable queues in ACK-less mode;
 acknowledged mode failed queue growth. Four-receiver qualification and complete
 timing evidence remain open. Defaults and original applications were restored.
-See [the full throughput report](reports/espnow-throughput-2026-11-02.md) before deploying
+See the full throughput report before deploying
 experimental settings to the four registered receivers.

@@ -168,5 +168,6 @@ described in [native processing](docs/rust-radio-pipeline.md).
 
 ## License
 
-Not chosen yet. Add a license before publishing if you intend others to reuse
-the code.
+The code is under the [MIT License](LICENSE). The optional camera baseline uses
+Ultralytics YOLO and its pose weights, which are not covered by it: Ultralytics
+licenses them under AGPL-3.0.

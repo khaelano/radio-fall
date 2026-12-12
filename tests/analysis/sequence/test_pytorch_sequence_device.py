@@ -44,31 +44,6 @@ def test_evaluate_balanced_log_loss_weights_classes_equally(training_notebook):
     assert result["balanced_log_loss"] == pytest.approx(np.log(2))
 
 
-def test_evaluate_action_loss_ignores_quiet_non_fall_windows(training_notebook):
-    rows = [
-        {"target": 1, "center_phase": "action", "activity_label": "sit_to_fall"},
-        {"target": 0, "center_phase": "action", "activity_label": "sit_to_stand"},
-        {"target": 0, "center_phase": "preparation", "activity_label": "sit_to_stand"},
-    ]
-
-    class Dataset:
-        def batches(self, batch_size, seed=None):
-            # Logits 0, 0 and -10: the quiet window is confidently non-fall.
-            yield np.array([[0.0], [0.0], [-10.0]], dtype=np.float32), rows
-
-    class Identity(torch.nn.Module):
-        def forward(self, x):
-            return x[:, 0]
-
-    result = training_notebook["_evaluate"](
-        Identity(), Dataset(), 3, torch.device("cpu")
-    )
-    assert result["action_balanced_log_loss"] == pytest.approx(np.log(2))
-    assert result["balanced_log_loss"] < result["action_balanced_log_loss"]
-    assert training_notebook["_is_hard_negative"](rows[1])
-    assert not training_notebook["_is_hard_negative"](rows[2])
-
-
 def test_requested_cuda_fails_when_unavailable(
     tmp_path, monkeypatch, training_notebook
 ):
@@ -87,191 +62,87 @@ def test_requested_cuda_fails_when_unavailable(
     Normalizer(np.zeros(980), np.ones(980), np.ones(980)).save(normalizer)
     with pytest.raises(RuntimeError, match="CUDA was requested"):
         run_cpu_training(
-            frame_path, normalizer, tmp_path / "out", CpuPilotConfig(device="cuda")
+            frame_path,
+            normalizer,
+            tmp_path / "out",
+            CpuPilotConfig(device="cuda"),
+            model_kind="pcspec_gru",
         )
 
 
-def test_notebook_trainer_saves_and_reloads_checkpoint(tmp_path, training_notebook):
-    signal_path = tmp_path / "signal.npy"
-    signal = np.zeros((6 * 192, 4, 245), dtype=np.float32)
-    signal[192:384] = signal[576:768] = signal[960:] = 1
-    np.save(signal_path, signal)
+def _synthetic_split(tmp_path, splits):
+    """Two-second 120 Hz windows, one per split name; odd windows are falls."""
+    rng = np.random.default_rng(0)
+    signal = rng.standard_normal((len(splits) * 240, 4, 245)).astype(np.float32)
+    path = tmp_path / "signal.npy"
+    np.save(path, signal)
+    np.save(tmp_path / "signal.presence.npy", np.ones((len(signal), 4), dtype=bool))
     frame = pl.DataFrame(
         [
             {
-                "path": str(signal_path),
+                "path": str(path),
                 "dataset": "synthetic",
                 "duration": 2,
-                "rate_hz": 96,
-                "start": i * 192,
-                "stop": (i + 1) * 192,
+                "rate_hz": 120,
+                "start": i * 240,
+                "stop": (i + 1) * 240,
                 "target": i % 2,
                 "split": split,
             }
-            for i, split in enumerate(
-                ("train", "train", "validation", "validation", "test", "test")
-            )
+            for i, split in enumerate(splits)
         ]
     )
-    frame_path = tmp_path / "split.parquet"
-    frame.write_parquet(frame_path)
-    normalizer_path = tmp_path / "normalizer.npz"
-    Normalizer(np.zeros(980), np.ones(980), np.ones(980)).save(normalizer_path)
-    config = training_notebook["SequenceTrainingConfig"](
-        device="cpu", epochs=1, batch_size=2, hidden_size=2, cpu_threads=1
+    frame.write_parquet(tmp_path / "split.parquet")
+    Normalizer(np.zeros(980), np.ones(980), np.ones(980)).save(
+        tmp_path / "normalizer.npz"
     )
-    output = tmp_path / "model"
-    model_output = tmp_path / "models" / "sequence"
-    result = training_notebook["train_models"](
-        frame_path,
-        normalizer_path,
-        output,
-        config,
-        model_kind="cnn",
-        model_output=model_output,
-    )
-    assert result["models"]["cnn"]["test_windows"] == 2
-    model = training_notebook["TorchCNN"](1960, 2)
-    model.load_state_dict(torch.load(model_output / "cnn-2s.pt", weights_only=True))
-    assert not (output / "cnn-2s.pt").exists()
-    metadata = json.loads((model_output / "cnn-2s.json").read_text())
-    assert metadata["features"] == 1960
-    assert metadata["sample_rate_hz"] == 96
-    assert (model_output / metadata["normalizer"]).resolve() == normalizer_path
-    assert (output / "metrics.json").is_file()
-    assert result["runtime"]["device"] == "cpu"
+    return tmp_path / "split.parquet", tmp_path / "normalizer.npz"
 
 
-def test_notebook_trainer_runs_without_a_test_split(tmp_path, training_notebook):
-    signal_path = tmp_path / "signal.npy"
-    signal = np.zeros((4 * 192, 4, 245), dtype=np.float32)
-    signal[192:384] = signal[576:] = 1
-    np.save(signal_path, signal)
-    frame = pl.DataFrame(
-        [
-            {
-                "path": str(signal_path),
-                "dataset": "synthetic",
-                "duration": 2,
-                "rate_hz": 96,
-                "start": i * 192,
-                "stop": (i + 1) * 192,
-                "target": i % 2,
-                "split": split,
-            }
-            for i, split in enumerate(("train", "train", "validation", "validation"))
-        ]
+@pytest.mark.parametrize("kind", ["pcspec_gru", "pcspec_lstm", "pctcn"])
+def test_trainer_saves_a_reloadable_checkpoint_and_caching_changes_nothing(
+    tmp_path, training_notebook, kind
+):
+    splits = ("train",) * 2 + ("validation",) * 2 + ("test",) * 2
+    frame_path, normalizer_path = _synthetic_split(tmp_path, splits)
+    weights = []
+    for cached in (False, True):
+        config = training_notebook["SequenceTrainingConfig"](
+            device="cpu",
+            epochs=1,
+            batch_size=2,
+            hidden_size=2,
+            cpu_threads=1,
+            cache_front_end=cached,
+        )
+        output = tmp_path / f"model-{cached}"
+        result = training_notebook["train_models"](
+            frame_path, normalizer_path, output, config, model_kind=kind
+        )
+        assert result["models"][kind]["test_windows"] == 2
+        weights.append(torch.load(output / f"{kind}-2s.pt", weights_only=True))
+    assert all(torch.equal(weights[0][name], weights[1][name]) for name in weights[0])
+    model = training_notebook["MODELS"][kind](1964, 2)
+    model.load_state_dict(weights[1])
+    metadata = json.loads((output / f"{kind}-2s.json").read_text())
+    assert (metadata["features"], metadata["sample_rate_hz"]) == (1964, 120)
+    assert (output / metadata["normalizer"]).resolve() == normalizer_path
+
+
+def test_trainer_runs_without_a_test_split(tmp_path, training_notebook):
+    frame_path, normalizer_path = _synthetic_split(
+        tmp_path, ("train", "train", "validation", "validation")
     )
-    frame_path = tmp_path / "split.parquet"
-    frame.write_parquet(frame_path)
-    normalizer_path = tmp_path / "normalizer.npz"
-    Normalizer(np.zeros(980), np.ones(980), np.ones(980)).save(normalizer_path)
     config = training_notebook["SequenceTrainingConfig"](
         device="cpu", epochs=1, batch_size=2, hidden_size=2, cpu_threads=1
     )
     result = training_notebook["train_models"](
-        frame_path, normalizer_path, tmp_path / "model", config, model_kind="cnn"
+        frame_path, normalizer_path, tmp_path / "model", config, model_kind="pctcn"
     )
-    metrics = result["models"]["cnn"]
+    metrics = result["models"]["pctcn"]
     assert metrics["test"] is None and metrics["test_windows"] == 0
     assert not list((tmp_path / "model").glob("*-test-predictions.parquet"))
     assert (tmp_path / "model" / metrics["validation_predictions"]).is_file()
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "TorchTonePool",
-        "TorchTonePoolGeM",
-        "TorchTonePoolTemporal",
-        "TorchTonePoolTemporalCentered",
-        "TorchTinyTCN1",
-        "TorchTinyTCN3",
-        "TorchTinyCNN3",
-    ],
-)
-def test_tone_pool_ignores_tone_and_receiver_order(training_notebook, name):
-    torch.manual_seed(0)
-    model = training_notebook[name](1964, 4).eval()
-    values = torch.randn(2, 48, 4, 245)
-    valid = (torch.rand(2, 48, 4, 245) > 0.2).float()
-    present = (torch.rand(2, 48, 4) > 0.2).float()
-
-    def inputs(tones, receivers):
-        return torch.cat(
-            (
-                values[:, :, receivers][..., tones].flatten(2),
-                valid[:, :, receivers][..., tones].flatten(2),
-                present[:, :, receivers],
-            ),
-            dim=-1,
-        )
-
-    original = model(inputs(torch.arange(245), torch.arange(4)))
-    shuffled = model(inputs(torch.randperm(245), torch.tensor([2, 0, 3, 1])))
-    assert original.shape == (2,)
-    torch.testing.assert_close(shuffled, original)
-
-
-def test_tiny_energy_collapse_uses_only_valid_tones(training_notebook):
-    model = training_notebook["TorchTinyTCN3"](1964, 4).eval()
-    values = torch.randn(2, 24, 980)
-    valid = (torch.rand(2, 24, 980) > 0.3).float()
-    valid[0, 5] = 0  # a sample without any valid tone
-    present = torch.ones(2, 24, 4)
-    noisy = values + 100 * (1 - valid)  # invalid values must not matter
-    mean, spread, coverage = model.collapse(
-        torch.cat((noisy, valid, present), dim=-1)
-    ).unbind(1)
-    count = valid.sum(-1)
-    expected = (values * valid).sum(-1) / count.clamp_min(1)
-    torch.testing.assert_close(mean, expected)
-    torch.testing.assert_close(coverage, count / 980)
-    assert mean[0, 5] == 0 and torch.isfinite(spread).all()
-    assert sum(p.numel() for p in model.parameters()) == 5505
-
-
-def test_tone_pool_gem_gradient_is_finite_when_all_tones_are_dropped(
-    training_notebook,
-):
-    model = training_notebook["TorchTonePoolGeM"](1964, 4)
-    encoded = torch.full((2, 980, 16, 5), 0.5, requires_grad=True)
-    model.pool_peak(encoded, torch.zeros(2, 980, 1, 1)).sum().backward()
-    assert torch.isfinite(encoded.grad).all()
-
-
-def test_tone_pool_centering_removes_each_tones_window_level(training_notebook):
-    model = training_notebook["TorchTonePoolTemporalCentered"](1964, 4)
-    values = torch.randn(2, 24, 4, 245)
-    valid = (torch.rand(2, 24, 4, 245) > 0.3).float()
-    shifted = values + torch.randn(1, 1, 4, 245)  # a per-tone level change
-    torch.testing.assert_close(
-        model.prepare(shifted, valid), model.prepare(values, valid)
-    )
-    assert torch.all(model.prepare(values, valid)[valid == 0] == 0)
-
-
-def test_tone_pool_lags_reads_lags_as_channels_of_each_tone(training_notebook):
-    torch.manual_seed(0)
-    model = training_notebook["TorchTonePoolLags"](2 * 4 * 980 + 4, 4).eval()
-    values = torch.randn(2, 48, 4, 4, 245)  # [batch, time, receiver, lag, tone]
-    valid = (torch.rand(2, 48, 4, 4, 245) > 0.2).float()
-    present = (torch.rand(2, 48, 4) > 0.2).float()
-
-    def inputs(tones):
-        return torch.cat(
-            (
-                values[..., tones].flatten(2),
-                valid[..., tones].flatten(2),
-                present,
-            ),
-            dim=-1,
-        )
-
-    original = model(inputs(torch.arange(245)))
-    # The same tone permutation in every lag leaves the output unchanged.
-    torch.testing.assert_close(model(inputs(torch.randperm(245))), original)
-    assert original.shape == (2,)
 
 
 def _pc_spectrum_window(seed: int = 0) -> torch.Tensor:

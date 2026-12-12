@@ -123,7 +123,7 @@ def epoch_frame():
 
 
 def test_native_magnitude_only_matches_independent_physical_decoder():
-    from fall_detection.analysis.diagnostics.phase_signals import (
+    from physical_decoder import (
         phase_signal_from_packets,
     )
 

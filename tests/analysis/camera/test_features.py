@@ -1,4 +1,4 @@
-"""Pose window features shared by 07_camera_pose and the live camera detector."""
+"""Pose window features shared by 04_camera_pose and the live camera detector."""
 
 import numpy as np
 import polars as pl

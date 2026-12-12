@@ -16,7 +16,7 @@ pub enum Representation {
 }
 
 impl Representation {
-    /// Name used in bundle manifests and in `03_training`.
+    /// Name used in bundle manifests and in `03_csi_training`.
     pub fn name(self) -> &'static str {
         match self {
             Representation::SquaredDifference => "log1p_squared_difference",
@@ -320,7 +320,7 @@ mod tests {
             pc::MINIMUM_VALID
         );
         assert_eq!(spec["log_floor"].as_f64().unwrap() as f32, pc::LOG_FLOOR);
-        // As 03_training writes it (Python's json module).
+        // As 03_csi_training writes it (Python's json module).
         let written: serde_json::Value = serde_json::from_str(
             r#"{"kind": "pc_spectrum", "version": 1, "components": 5, "window": 64,
                 "hop": 8, "bins": 32, "minimum_tones": 0.9, "minimum_valid": 0.6,

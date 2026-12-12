@@ -21,7 +21,7 @@ from fall_detection.analysis.sequence.alignment import (
 )
 from fall_detection.analysis.sequence.training_data import load_sequence_index
 
-NOTEBOOK = Path(__file__).resolve().parents[3] / "notebooks/latest/02_preprocess.ipynb"
+NOTEBOOK = Path(__file__).resolve().parents[3] / "notebooks/02_preprocess.ipynb"
 
 
 def synthetic_session(path):
@@ -156,12 +156,6 @@ def test_preprocessing_notebook_stages_and_cache(tmp_path, monkeypatch, rate):
             "ENABLE_PLOTS": True,
             "MAX_PLOT_POINTS": 16,
             "SAMPLE": False,
-            # The synthetic session has no quiet non-fall samples for a floor.
-            "EXPORT_VARIANTS": (
-                "filtered_amplitude",
-                "tone_mean_log_ratio",
-                "lag_stack_squared_difference",
-            ),
         }
         if target.id in values:
             node.value = ast.parse(repr(values[target.id]), mode="eval").body
@@ -186,6 +180,10 @@ def test_preprocessing_notebook_stages_and_cache(tmp_path, monkeypatch, rate):
     assert np.isnan(signal[0]).all()
     assert np.isnan(signal[rate, 1]).all()
     assert np.isnan(signal[rate + 1, 1]).all()
+    signed_root = dataset.output.parent.parent / f"{rate}hz-signed_difference"
+    load_sequence_index(signed_root, datasets=("synthetic",), durations=(2, 4, 6))
+    signed = np.load(signed_root / "synthetic" / dataset.signals["signal"][0])
+    np.testing.assert_allclose(np.log1p(signed.astype(float) ** 2), signal, atol=1e-5)
     stamp = (Path(dataset.segments["path"][0]) / "amplitude.npy").stat().st_mtime_ns
     cached_stages = [
         cell

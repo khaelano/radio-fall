@@ -17,20 +17,6 @@ from . import alignment, transforms
 RECEIVER_COUNT = 4
 PHYSICAL_SUBCARRIERS = tuple(range(-122, 123))
 """Tone coordinates of a per-tone export: physical HE20 indices -122..122."""
-TONE_MEAN = ("tone_mean",)
-"""Tone coordinate of an export averaged over tones, one value per receiver."""
-CHANGE_LAGS = (1, 2, 4, 8)
-"""Sample lags of a lag-stacked export; lag k responds most near rate / (2k)."""
-LAG_STACK = tuple(
-    f"lag{lag}/{tone}" for lag in CHANGE_LAGS for tone in PHYSICAL_SUBCARRIERS
-)
-"""Tone coordinates of a lag-stacked export: every physical tone per lag, lag-major."""
-TONE_LAYOUTS = {
-    len(PHYSICAL_SUBCARRIERS): PHYSICAL_SUBCARRIERS,
-    len(TONE_MEAN): TONE_MEAN,
-    len(LAG_STACK): LAG_STACK,
-}
-"""Supported tone-axis lengths and their coordinates."""
 
 
 def export_code_hashes() -> dict[str, str]:
@@ -77,13 +63,13 @@ def write_signal(path: Path, signal: np.ndarray) -> dict:
     """Publish a complete NPY atomically, with a hash and logical dimensions.
 
     The signal is float32 ``[time, receiver, tone]`` with four receivers and
-    either every physical tone or one tone-averaged value (``TONE_LAYOUTS``).
+    every physical tone.
     """
     if (
         signal.dtype != np.float32
         or signal.ndim != 3
         or signal.shape[1] != RECEIVER_COUNT
-        or signal.shape[2] not in TONE_LAYOUTS
+        or signal.shape[2] != len(PHYSICAL_SUBCARRIERS)
     ):
         raise ValueError("Expected float32 [time,4,245] or [time,4,1] signal")
     with temporary_sibling(path, ".npy") as temporary:

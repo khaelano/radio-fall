@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
-NOTEBOOKS = Path(__file__).resolve().parents[2] / "notebooks/latest"
+NOTEBOOKS = Path(__file__).resolve().parents[2] / "notebooks"
 
 
 def code_cells(name: str) -> dict[str, str]:
@@ -43,39 +43,20 @@ def training_notebook():
         "Path": Path,
         "json": json,
         "os": os,
-        "PROJECT_ROOT": NOTEBOOKS.parents[1],
+        "PROJECT_ROOT": NOTEBOOKS.parent,
     }
     import polars as pl
 
     from fall_detection.analysis.sequence.training_data import SegmentStore
 
     namespace.update(pl=pl, SegmentStore=SegmentStore)
-    cells = code_cells("03_training.ipynb")
+    cells = code_cells("03_csi_training.ipynb")
     for identifier in (
         "e1d34b7d",
-        "dd512d89",
-        "49721a0c",
-        "cf18ef59",
-        "7a1c5e2b",
-        "d4e7a1c3",
         "e7b4c2a9",
         "b385170d",
         "2cb98c36",
         "fb056210",
     ):
-        exec(compile(cells[identifier], "03_training.ipynb", "exec"), namespace)
+        exec(compile(cells[identifier], "03_csi_training.ipynb", "exec"), namespace)
     return namespace
-
-
-@pytest.fixture
-def summarize_phase_bursts():
-    namespace = {}
-    exec(
-        compile(
-            code_cells("01_02_phase_exp.ipynb")["burst-policy"],
-            "01_02_phase_exp.ipynb",
-            "exec",
-        ),
-        namespace,
-    )
-    return namespace["summarize_phase_bursts"]

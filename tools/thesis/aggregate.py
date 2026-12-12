@@ -1,7 +1,7 @@
 """Aggregate the leave-one-subject-out runs of both systems and select a model.
 
 Reads the window predictions of a CSI run (``tools/thesis/csi_evaluation.py
-loso``) and of a camera run (``07_camera_pose``), recomputes every run's
+loso``) and of a camera run (``04_camera_pose``), recomputes every run's
 attempt metrics at threshold 0.5 (``fall_detection.analysis.attempt_metrics``),
 checks them against the runs' own ``runs.csv`` and writes, per system, model
 and window length:
@@ -24,7 +24,7 @@ Run from the repository root::
 
     uv run --no-sync python tools/thesis/aggregate.py \
         --csi artifacts/notebooks/thesis_csi/<run> \
-        --camera artifacts/notebooks/07_camera_pose/<run>
+        --camera artifacts/notebooks/04_camera_pose/<run>
 """
 
 from __future__ import annotations
@@ -199,7 +199,7 @@ def main() -> None:
     """Aggregate the given runs and write tables, figures and the selection."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--csi", type=Path, help="CSI loso run directory")
-    parser.add_argument("--camera", type=Path, help="07_camera_pose run directory")
+    parser.add_argument("--camera", type=Path, help="04_camera_pose run directory")
     parser.add_argument(
         "--output",
         type=Path,

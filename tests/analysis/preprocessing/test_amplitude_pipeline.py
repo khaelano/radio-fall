@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import numpy as np
 import polars as pl
 import pytest
+from physical_decoder import phase_signal_from_packets
 
-from fall_detection.analysis.diagnostics.phase_signals import phase_signal_from_packets
 from fall_detection.analysis.preprocessing.amplitude import normalize_subcarriers
 from fall_detection.analysis.preprocessing.amplitude_pipeline import (
     AmplitudePacketReader,

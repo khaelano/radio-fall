@@ -1,4 +1,4 @@
-"""Decode a single receiver's physical CSI phase matrices for exploratory plots."""
+"""Independent NumPy decoder of physical CSI, the reference for the native one."""
 
 import re
 from dataclasses import dataclass
@@ -7,12 +7,19 @@ from typing import TYPE_CHECKING
 import numpy as np
 import polars as pl
 
-from ...radio.phase import decode_ltf_blocks
-from .._frames import as_polars
-from ..session_frames import AnalysisSession
+from fall_detection.analysis.session_frames import AnalysisSession
+from fall_detection.radio.phase import decode_ltf_blocks
 
 if TYPE_CHECKING:
     import pandas as pd
+
+
+def as_polars(frame: "pl.DataFrame | pd.DataFrame") -> pl.DataFrame:
+    """Return a polars frame, with NaN as null when it comes from pandas."""
+    if isinstance(frame, pl.DataFrame):
+        return frame
+    return pl.from_pandas(frame, nan_to_null=True)
+
 
 _ATTEMPT_ID = re.compile(r"\d+/\d+")
 # Columns read by phase decoding; others are dropped before any conversion.

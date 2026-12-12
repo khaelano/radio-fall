@@ -8,7 +8,7 @@ import polars as pl
 import pytest
 
 from fall_detection.analysis.sequence.segments import (
-    TONE_MEAN,
+    PHYSICAL_SUBCARRIERS,
     publish_export,
     write_signal,
 )
@@ -76,14 +76,14 @@ def test_publish_preserves_values_and_invalidity(tmp_path):
     assert (tmp_path / "segments.parquet").stat().st_mtime_ns == stamp
 
 
-def test_publish_tone_mean_layout_loads_four_features(tmp_path):
-    signal = np.ones((240, 4, 1), dtype=np.float32)
+def test_publish_full_rate_export_loads_its_windows(tmp_path):
+    signal = np.ones((240, 4, 245), dtype=np.float32)
     with pytest.raises(ValueError, match="signal"):
         write_signal(tmp_path / "signals/bad.npy", np.ones((240, 4, 2), np.float32))
     row = dict(
         segment_id="one",
         **write_signal(tmp_path / "data/signals/one.npy", signal),
-        subcarriers=list(TONE_MEAN),
+        subcarriers=list(PHYSICAL_SUBCARRIERS),
         presence="signals/one.presence.npy",
     )
     presence = np.ones((240, 4), dtype=bool)
@@ -115,7 +115,7 @@ def test_publish_tone_mean_layout_loads_four_features(tmp_path):
     loaded, _ = load_sequence_index(tmp_path, datasets=("data",), durations=(2,))
     window = loaded.row(0, named=True)
     values, mask = _selected(SegmentStore(), window["path"], [window])
-    assert values.shape == mask.shape == (1, 240, 4)
+    assert values.shape == mask.shape == (1, 240, 980)
 
 
 def test_failed_signal_write_preserves_existing_file(tmp_path, monkeypatch):

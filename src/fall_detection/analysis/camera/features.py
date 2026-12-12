@@ -11,7 +11,7 @@ A window is resampled at :data:`FEATURE_HZ` (:func:`window_steps`): every step
 takes the nearest frame within half a step, or is missing. :func:`window_features`
 normalises positions per window (box centre relative to its median, lengths
 divided by the median box diagonal) into the 62 model features. Absolute image
-position is not used. ``07_camera_pose`` trains on these features and the live
+position is not used. ``04_camera_pose`` trains on these features and the live
 camera detector computes them from the same functions.
 """
 

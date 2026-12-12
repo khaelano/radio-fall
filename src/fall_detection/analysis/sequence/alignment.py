@@ -1,7 +1,7 @@
 """Sequence alignment primitives and verified source/export access.
 
 Experiment selection, transformations, cue labeling, and stage orchestration
-live in notebooks/latest/02_preprocess.ipynb.
+live in notebooks/02_preprocess.ipynb.
 """
 
 import itertools

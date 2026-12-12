@@ -1,7 +1,7 @@
 """Leave-one-subject-out evaluation and final training of the CSI spectrum models.
 
 The models, training loop and ONNX export are the cells of
-``notebooks/latest/03_training.ipynb``; this driver loads them into one
+``notebooks/03_csi_training.ipynb``; this driver loads them into one
 in-process module instead of starting a notebook kernel per run, and only
 arranges splits, tuning and records. Settings follow docs/thesis-evaluation.md:
 
@@ -62,17 +62,12 @@ from fall_detection.analysis.tuning import (
     run_search,
 )
 
-NOTEBOOK = ROOT / "notebooks/latest/03_training.ipynb"
+NOTEBOOK = ROOT / "notebooks/03_csi_training.ipynb"
 # Settings, imports, models, registry and config, helpers, train_models,
-# TONEPOOL_CONFIG; the export cell is run separately by ``final``.
+# TRAINING_CONFIG; the export cell is run separately by ``final``.
 DEFINITION_CELLS = (
     "8d61a44a",
     "e1d34b7d",
-    "dd512d89",
-    "49721a0c",
-    "cf18ef59",
-    "7a1c5e2b",
-    "d4e7a1c3",
     "e7b4c2a9",
     "b385170d",
     "2cb98c36",
@@ -134,17 +129,17 @@ def load_notebook() -> types.ModuleType:
     os.chdir(NOTEBOOK.parent)  # the notebook finds the project from its folder
     try:
         for cell_id in DEFINITION_CELLS:
-            code = compile(cells[cell_id], f"03_training[{cell_id}]", "exec")
+            code = compile(cells[cell_id], f"03_csi_training[{cell_id}]", "exec")
             exec(code, module.__dict__)  # noqa: S102 - project notebook
     finally:
         os.chdir(previous)
     if module.DEVICE != "cuda":
-        raise SystemExit("03_training must request the CUDA device")
+        raise SystemExit("03_csi_training must request the CUDA device")
     return module
 
 
 def base_split() -> tuple[pl.DataFrame, dict]:
-    """Index every thesis dataset and split attempts as 03_training does."""
+    """Index every thesis dataset and split attempts as 03_csi_training does."""
     index, sources = load_sequence_index(
         DATA_ROOT, datasets=DATASETS, durations=WINDOWS
     )
@@ -220,16 +215,15 @@ def attempt_counts(
 
 
 def configuration(nb: types.ModuleType, window: int, settings: dict, args) -> object:
-    """TONEPOOL_CONFIG with one window, seed and set of tuned values."""
+    """TRAINING_CONFIG with one window, seed and set of tuned values."""
     return replace(
-        nb.TONEPOOL_CONFIG,
+        nb.TRAINING_CONFIG,
         duration=window,
         seed=settings["seed"],
         learning_rate=settings["learning_rate"],
         hidden_size=settings["hidden_size"],
         dropout=settings["dropout"],
         epochs=args.epochs,
-        cache_front_end=True,
     )
 
 
@@ -241,7 +235,7 @@ def train(
     kind: str,
     config: object,
 ) -> dict:
-    """Train one model with 03_training's loop, or reuse a finished run."""
+    """Train one model with 03_csi_training's loop, or reuse a finished run."""
     metrics_path = output / "metrics.json"
     if metrics_path.is_file():
         return json.loads(metrics_path.read_text())
@@ -293,7 +287,7 @@ def tune(
         except FileNotFoundError:
             if (output / f"{kind}-{window}s.pt").exists():
                 raise
-            # No epoch reached a finite validation loss, so 03_training kept no
+            # No epoch reached a finite validation loss, so 03_csi_training kept no
             # checkpoint; the configuration is recorded as NaN and cannot win.
             print(f"  WARNING: configuration {index} kept no checkpoint", flush=True)
             return math.nan
@@ -408,7 +402,7 @@ def loso(args) -> None:
             "models": list(args.models),
             "windows": list(args.windows),
             "seeds": list(args.seeds),
-            "base_config": asdict(nb.TONEPOOL_CONFIG),
+            "base_config": asdict(nb.TRAINING_CONFIG),
         },
     )
     configurations = stored_configurations(run, args)
@@ -516,11 +510,11 @@ def final(args) -> None:
             "window": args.window,
             "deployed_seed": TUNING_SEED,
             "model_root": str(args.model_root),
-            "base_config": asdict(nb.TONEPOOL_CONFIG),
+            "base_config": asdict(nb.TRAINING_CONFIG),
         },
     )
     configurations = stored_configurations(run, args)
-    # 03_training's layout, so its export cell reads this run unchanged.
+    # 03_csi_training's layout, so its export cell reads this run unchanged.
     split_path = run / "window_split.parquet"
     if not split_path.is_file():
         part.write_parquet(split_path)
@@ -553,7 +547,7 @@ def final(args) -> None:
 
 
 def export(nb: types.ModuleType, run: Path, args) -> None:
-    """Run 03_training's export cell on the final run."""
+    """Run 03_csi_training's export cell on the final run."""
     source = nb.__dict__["__cells__"][EXPORT_CELL]
     old = 'LATEST_MODELS = PROJECT_ROOT / "artifacts/model"'
     if source.count(old) != 1:
@@ -561,13 +555,10 @@ def export(nb: types.ModuleType, run: Path, args) -> None:
     source = source.replace(old, f"LATEST_MODELS = Path({str(args.model_root)!r})")
     nb.__dict__.update(
         PYTORCH_RUN=run,
-        RUN_FULL_TRAINING=True,
-        RUN_PILOT=False,
         DURATIONS=(args.window,),
-        HELD_OUT_SESSION=None,
-        REPRESENTATION=REPRESENTATION,
+        PUBLISH=True,
     )
-    exec(compile(source, f"03_training[{EXPORT_CELL}]", "exec"), nb.__dict__)  # noqa: S102
+    exec(compile(source, f"03_csi_training[{EXPORT_CELL}]", "exec"), nb.__dict__)  # noqa: S102
 
 
 def main() -> None:

@@ -10,7 +10,7 @@ onsets can be annotated on the host clock later.
 YOLO11x-pose runs on the newest frame not yet processed; the chosen person
 (``analysis.camera.features.choose_person``) gives the frame's raw values.
 Every hop, the window that ended ``--delay-ms`` earlier is resampled and
-normalised exactly as in ``07_camera_pose`` and scored by the exported model
+normalised exactly as in ``04_camera_pose`` and scored by the exported model
 (``artifacts/model/camera/``). Rows go to ``predictions.jsonl`` in the CSI
 detector's format; a window whose steps found a frame less than
 ``--minimum-coverage`` of the time is ``unknown``.
@@ -47,7 +47,7 @@ from fall_detection.analysis.camera.features import (
 
 OUTPUT_ROOT = Path("data/experiments/camera")
 MODEL_DIR = Path("artifacts/model/camera")
-WEIGHTS_DIR = Path("artifacts/notebooks/07_camera_pose/weights")
+WEIGHTS_DIR = Path("artifacts/notebooks/04_camera_pose/weights")
 
 
 def sha256(path: Path) -> str:

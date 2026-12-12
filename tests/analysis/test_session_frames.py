@@ -21,8 +21,8 @@ from journal_builder import (
     record,
     to_format3,
 )
+from physical_decoder import phase_signal_from_packets
 
-from fall_detection.analysis.diagnostics.phase_signals import phase_signal_from_packets
 from fall_detection.analysis.preprocessing.amplitude_pipeline import (
     load_amplitude_session,
 )

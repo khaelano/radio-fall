@@ -1,8 +1,7 @@
 """Attempt decisions at a fixed threshold, their metrics and their aggregation.
 
 The thesis evaluates attempts (trials), not windows. An attempt's score is its
-highest window probability (:func:`~.comparison.attempt_scores` with
-``consecutive=1``) and the attempt is predicted as a fall when the score is at
+highest window probability (:func:`attempt_scores`) and the attempt is predicted as a fall when the score is at
 least :data:`THRESHOLD`; no threshold is calibrated. An attempt's target is a
 fall when any of its windows is, which matches its activity label in every
 export (fall labels contain only fall windows).
@@ -24,8 +23,6 @@ from typing import Any
 
 import polars as pl
 
-from .comparison import attempt_scores, baseline_group
-
 THRESHOLD = 0.5
 """Fixed decision threshold on window probabilities, offline and live."""
 
@@ -44,6 +41,49 @@ _WINDOW_COLUMNS = (
     "probability",
     "activity_label",
 )
+
+
+def baseline_group(group: str) -> str:
+    """Return an attempt identity as ``<session>/<attempt>``.
+
+    Args:
+        group: The sequence export's ``<session>::<attempt>`` identity, or one
+            already in the returned form.
+
+    Raises:
+        ValueError: An identity without a session or attempt part.
+    """
+    session, separator, attempt = group.partition("::")
+    if separator:
+        if not session or not attempt:
+            raise ValueError(f"Malformed sequence group: {group!r}")
+        return f"{session}/{attempt}"
+    if "/" not in group:
+        raise ValueError(f"Group has no session part: {group!r}")
+    return group
+
+
+def attempt_scores(predictions: pl.DataFrame) -> pl.DataFrame:
+    """Score each attempt by its highest window probability.
+
+    Args:
+        predictions: Windows with ``group``, ``target`` and ``probability``.
+
+    Returns:
+        One row per attempt (``<session>/<attempt>``) with its any-window
+        ``target`` and ``score``, sorted by ``group``.
+    """
+    return (
+        predictions.with_columns(
+            pl.col("group").map_elements(baseline_group, return_dtype=pl.String)
+        )
+        .group_by("group")
+        .agg(
+            pl.col("target").max().cast(pl.Int64),
+            pl.col("probability").max().cast(pl.Float64).alias("score"),
+        )
+        .sort("group")
+    )
 
 
 def attempt_table(
@@ -69,9 +109,7 @@ def attempt_table(
     missing = set(_WINDOW_COLUMNS) - set(predictions.columns)
     if missing:
         raise ValueError(f"Predictions lack columns: {sorted(missing)}")
-    scores = attempt_scores(
-        predictions.select(_WINDOW_COLUMNS).to_dicts(), consecutive=1
-    )
+    scores = attempt_scores(predictions)
     extra = ["dataset"] if "dataset" in predictions.columns else []
     labels = (
         predictions.with_columns(

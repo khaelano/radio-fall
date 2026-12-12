@@ -15,7 +15,7 @@ import numpy as np
 import polars as pl
 from sklearn.model_selection import train_test_split
 
-from .segments import RECEIVER_COUNT, TONE_LAYOUTS
+from .segments import PHYSICAL_SUBCARRIERS, RECEIVER_COUNT
 
 LABELS = ("non_fall", "fall")
 
@@ -33,24 +33,18 @@ def load_sequence_index(
     Returns:
         Window index and source metadata, including declared signal hashes.
     """
-    frames, sources, layouts = [], {}, set()
+    frames, sources = [], {}
     for name in datasets:
         folder = root / name
         manifest_path = folder / "manifest.json"
         manifest = json.loads(manifest_path.read_text())
         if manifest["schema"] != "amplitude_sequence":
             raise ValueError(f"Unsupported export schema: {folder}")
-        if manifest["coordinates"] not in [
-            {
-                "receivers": [f"rx-{i}" for i in range(1, RECEIVER_COUNT + 1)],
-                "subcarriers": list(tones),
-            }
-            for tones in TONE_LAYOUTS.values()
-        ]:
+        if manifest["coordinates"] != {
+            "receivers": [f"rx-{i}" for i in range(1, RECEIVER_COUNT + 1)],
+            "subcarriers": list(PHYSICAL_SUBCARRIERS),
+        }:
             raise ValueError(f"Unexpected feature coordinates: {folder}")
-        layouts.add(len(manifest["coordinates"]["subcarriers"]))
-        if len(layouts) > 1:
-            raise ValueError("Selected exports differ in their tone layout")
         index_path = folder / "window_index.parquet"
         shard_path = folder / "signals.parquet"
         for filename in ("window_index.parquet", "segments.parquet", "signals.parquet"):
@@ -269,7 +263,7 @@ class SegmentStore:
             signal.dtype != np.float32
             or signal.ndim != 3
             or signal.shape[1] != RECEIVER_COUNT
-            or signal.shape[2] not in TONE_LAYOUTS
+            or signal.shape[2] != len(PHYSICAL_SUBCARRIERS)
         ):
             raise ValueError(f"Invalid segment signal: {path}")
         return signal

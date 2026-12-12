@@ -5,6 +5,6 @@ to sources and exports; ``transforms`` holds the difference transforms (the
 current squared difference and its variants); ``segments``, ``cache`` and
 ``reporting`` write, checkpoint and preview the export; ``training_data`` and
 ``device_cache`` load it for training. Stage orchestration lives in
-``notebooks/latest/02_preprocess.ipynb`` and ``03_training.ipynb``. Shared
+``notebooks/02_preprocess.ipynb`` and ``03_csi_training.ipynb``. Shared
 amplitude kernels are in ``analysis.preprocessing``.
 """

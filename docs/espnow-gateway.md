@@ -19,7 +19,7 @@ one to four registered receivers and is never labeled four-receiver qualificatio
 The single [`configs/radio.json`](../configs/radio.json) contains the verified
 four-C5 roster, XIAO C6 gateway, sensing profile, transport policy and USB paths.
 All IDs and MACs must be unique. Current defaults use 120 Hz sensing on 5 GHz
-channel 44 and CGCF-v7 backhaul on channel 11: HT20 MCS3, 125 ms slots, a 5 ms
+channel 44 and CGCF-v7 backhaul on channel 1: HT20 MCS3, 125 ms slots, a 5 ms
 departure guard, 10 ms return reserve, 96-record queues, 750 ms retention,
 four outstanding batches, 64 records per slot, and no application ACKs/retries.
 Policy and ordered identities retain their original fingerprints. Reference

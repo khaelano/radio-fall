@@ -64,7 +64,7 @@
   },
   "transport": {
     "schema_version": 7,
-    "channel": 11,
+    "channel": 1,
     "phy": "ht20_mcs3_lgi",
     "slot_ms": 125,
     "start_guard_ms": 5,

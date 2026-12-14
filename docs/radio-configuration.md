@@ -11,16 +11,22 @@ fallback to another radio policy.
 | `connection` | Host ports and transmitter reference | C6 UART relay (`espnow_uart`), stable USB by-id paths |
 | `inventory` | Verified boards, ordered receivers, placements | One C5 transmitter, four C5 receivers, one C6 gateway |
 | `sensing` | Provisioned sensing profile | Indonesia, 5 GHz channel 44, HE20, 120 rounds/s |
-| `transport` | Per-run receiver upload and availability policy | Channel 11, HT20 MCS3, 125 ms slots, 96-record queues, 750 ms retention |
+| `transport` | Per-run receiver upload and availability policy | Channel 1, HT20 MCS3, 125 ms slots, 96-record queues, 750 ms retention |
 
 The transport has four outstanding batches, 64 records per turn and no
 application ACKs or retries. It retains MAC feedback, integrity checks and the
 channel-return interlock. The reference relay independently uses MCS0. These
 queue, PHY and slot settings come from the earlier five-minute relay
-qualification. Channel 11 replaces channel 6 after the interactive backlog
-investigation found co-channel traffic and RF timeouts. A five-minute receiver/
-tab-switching viewer run passed on channel 11; camera load and other placements
-remain unqualified. See the backlog investigation.
+qualification. Channel 11 replaced channel 6 after the interactive backlog
+investigation found co-channel traffic and RF timeouts. Channel 1 replaced
+channel 11 on 14 December 2026. The campus networks (WiFi-UB.x, eduroam,
+UB-Event) were heard at 84-87% signal on channel 11 but only about 20% on channel 1.
+In a 20-minute run on channel 11, upload turns fell from 27.6 to 9-15 envelopes
+as campus traffic rose, and receivers delivered 44-58% of rounds. Five minutes on
+channel 1 on the same afternoon delivered 82-83% to every receiver, close to the
+structural ceiling, at 28 envelopes per turn and about 1 ms per send. Re-check
+with `nmcli dev wifi list` if delivery drops again: nearby access points can change
+channel. Changing the channel requires `csi-radio pair` (below).
 These results do not establish reliability at every placement. See [measured results and limits](uart-transmitter-relay.md#verification).
 
 The `connection.gateway_port` identifies the laptop gateway. The

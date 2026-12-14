@@ -20,7 +20,7 @@ def test_default_configuration_preserves_provisioned_sensing_contract():
     assert settings.profile.nominal_rate_hz == 120
     assert len(settings.inventory.receivers) == 4
     assert settings.transport.schema_version == 7
-    assert settings.transport.channel == 11
+    assert settings.transport.channel == 1
     assert settings.transport.phy == "ht20_mcs3_lgi"
     assert settings.transport.queue_capacity == 96
     assert settings.transport.slot_ms == 125

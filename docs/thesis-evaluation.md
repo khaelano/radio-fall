@@ -245,6 +245,20 @@ only, 12 falls and 12 non-falls (walk→fall, stand→fall, sit→fall 4 each;
 walk→stand, walk→sit, stand→walk, stand→sit, sit→walk, sit→stand 2 each) in
 equipment order, countdown 3 s, action 8 s, recovery 5 s.
 
+One command opens the live-test console, a window like the collection app's
+with an operator console and a performer screen (full screen on a second
+display). It starts scrcpy and both detectors, runs the trials (Start trial,
+countdown, action, recovery, window check, Accept or Invalid) with the same
+markers as the cue tool, never shows scores, and stops everything in order
+when the window closes (logs in `data/experiments/live-test/<time>/`):
+
+```sh
+uv run --no-sync python tools/thesis/live_test.py
+```
+
+It needs the v4l2loopback device (step 3 above, `modprobe` only). Without the
+window, the same steps are:
+
 1. Start the CSI detector: `uv run --no-sync csi-live --backend cpu --models <id>`.
    Do not calibrate it and pass no `--calibration`; the threshold stays 0.5.
 2. Start the phone feed (scrcpy into a v4l2loopback device) and the camera

@@ -244,7 +244,7 @@ def matched_results(
 def nested_selection(per_subject: pl.DataFrame) -> pl.DataFrame:
     """Select on the other subjects, then report the held-out one.
 
-    Uses ``aggregate.py``'s wins; unlike there, accuracy breaks a tie.
+    Uses ``aggregate.py``'s wins; as there, accuracy breaks a tie.
     """
     rows = []
     for system, subjects in SUBJECTS.items():

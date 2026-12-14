@@ -17,7 +17,8 @@ and window length:
 - ``selection.json``: wins on accuracy, precision and recall per system;
 - ``figures/confusion-<system>-<model>-<window>s.png``.
 
-When a system's selection ties, the tied combinations are printed and the
+When combinations share the most wins, the highest mean accuracy among them
+is selected. Only if that ties too are the tied combinations printed and the
 script exits with status 3 without choosing.
 
 Run from the repository root::
@@ -279,6 +280,8 @@ def main() -> None:
             if combos:
                 print(f"  {metric} undefined (NaN mean) for {combos}")
         if result["selected"] is not None:
+            if result["tie_break"]:
+                print(f"  tied on wins: {result['tied']}; broken by accuracy")
             print(f"  selected: {result['selected']}")
         else:
             tied = True

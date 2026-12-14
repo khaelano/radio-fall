@@ -134,7 +134,7 @@ def summary_row(model, window, accuracy, precision, recall):
     }
 
 
-def test_selection_counts_wins_and_refuses_to_break_a_tie():
+def test_selection_counts_wins_and_breaks_a_tie_by_accuracy():
     clear = pl.DataFrame(
         [summary_row("a", 2, 0.9, 0.8, 0.7), summary_row("b", 2, 0.8, 0.9, 0.6)]
     )
@@ -148,8 +148,15 @@ def test_selection_counts_wins_and_refuses_to_break_a_tie():
         ]
     )
     result = select_combination(tie)
-    assert result["selected"] is None
+    assert result["selected"] == {"system": "csi", "model": "a", "window": 2}
     assert len(result["tied"]) == 3
+    assert result["tie_break"] == "accuracy"
+    exact = pl.DataFrame(
+        [summary_row("a", 2, 0.9, 0.8, 0.7), summary_row("b", 2, 0.9, 0.7, 0.8)]
+    )
+    result = select_combination(exact)
+    assert result["selected"] is None
+    assert len(result["tied"]) == 2
     nan = pl.DataFrame(
         [summary_row("a", 2, 0.9, math.nan, 0.7), summary_row("b", 2, 0.8, 0.5, 0.6)]
     )

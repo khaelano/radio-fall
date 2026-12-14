@@ -357,24 +357,29 @@ def select_combination(
     *,
     by: Sequence[str] = COMBINATION,
     metrics: Sequence[str] = SELECTION_METRICS,
+    tie_break: str = "accuracy",
 ) -> dict[str, Any]:
     """Choose the combination with the most wins over the selection metrics.
 
     Each metric's highest mean gives one vote; every combination tied at that
     value receives it. A combination whose mean is NaN cannot win that metric
     and is listed under ``undefined``. The combination with the most votes is
-    selected; when several share the most votes, none is selected and they are
-    returned as ``tied`` for a human decision.
+    selected. When several share the most votes, the one with the highest
+    ``tie_break`` mean is selected; if that is tied too (or NaN for all of
+    them), none is selected.
 
     Args:
         summary: Output of :func:`summarize`, restricted to one system.
         by: Columns that identify a combination.
         metrics: Rates that vote.
+        tie_break: Rate that decides between combinations with the most votes.
 
     Returns:
         ``votes`` (metric to winning combinations), ``wins`` (one entry per
         combination), ``undefined`` (metric to combinations with a NaN mean),
-        ``selected`` (a combination or None) and ``tied`` (combinations).
+        ``selected`` (a combination or None), ``tied`` (the combinations that
+        shared the most votes, empty without a tie) and ``tie_break`` (the
+        rate that decided it, or None).
     """
     rows = summary.to_dicts()
     keys = [tuple(row[name] for name in by) for row in rows]
@@ -399,7 +404,20 @@ def select_combination(
             wins[key] += 1
     most = max(wins.values()) if wins else 0
     leaders = [key for key, count in wins.items() if count == most]
-    as_dict = [dict(zip(by, key, strict=True)) for key in leaders]
+    chosen = leaders
+    if len(leaders) > 1:
+        by_key = dict(zip(keys, rows, strict=True))
+        scores = {key: by_key[key][f"{tie_break}_mean"] for key in leaders}
+        scores = {
+            key: value
+            for key, value in scores.items()
+            if value is not None and math.isfinite(value)
+        }
+        if scores:
+            best = max(scores.values())
+            chosen = [
+                key for key, value in scores.items() if abs(value - best) <= 1e-12
+            ]
     return {
         "votes": votes,
         "wins": [
@@ -407,6 +425,9 @@ def select_combination(
             for key, count in wins.items()
         ],
         "undefined": undefined,
-        "selected": as_dict[0] if len(as_dict) == 1 else None,
-        "tied": as_dict if len(as_dict) > 1 else [],
+        "selected": dict(zip(by, chosen[0], strict=True)) if len(chosen) == 1 else None,
+        "tied": [dict(zip(by, key, strict=True)) for key in leaders]
+        if len(leaders) > 1
+        else [],
+        "tie_break": tie_break if len(leaders) > 1 and len(chosen) == 1 else None,
     }

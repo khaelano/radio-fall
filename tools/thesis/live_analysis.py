@@ -14,12 +14,14 @@ the cue tool's ``trials.jsonl`` and its ``predictions.jsonl``, and writes:
   reception rate ``f = N_received / t`` and loss ratio
   ``r = (N_sent - N_received) / N_sent`` from the CSI run's gateway journals.
 
-Run from the repository root::
+Run from the repository root, with no options after a live test::
 
-    uv run --no-sync python tools/thesis/live_analysis.py \
-        --csi-run data/experiments/detector/native-<stamp> \
-        --camera-run data/experiments/camera/camera-<stamp> \
-        --onsets data/annotations/live-test/onsets.csv
+    uv run --no-sync python tools/thesis/live_analysis.py
+
+It analyses the newest CSI run that holds cue-tool markers, the camera run
+with the same markers, and the onset annotation ``onsets.csv`` in the CSI run
+directory when it exists (without it, latency is skipped). ``--csi-run``,
+``--camera-run`` and ``--onsets`` choose other ones.
 """
 
 from __future__ import annotations
@@ -55,6 +57,23 @@ from fall_detection.analysis.live_test import (
     trial_metrics,
 )
 
+DETECTOR_RUNS = ROOT / "data/experiments/detector"
+CAMERA_RUNS = ROOT / "data/experiments/camera"
+
+
+def newest_session(folder: Path, pattern: str) -> Path | None:
+    """Newest run directory matching ``pattern`` that holds cue-tool markers."""
+    runs = sorted(path for path in folder.glob(pattern) if (path / MARKERS).is_file())
+    return runs[-1] if runs else None
+
+
+def matching_camera_run(trials: pl.DataFrame) -> Path | None:
+    """Newest camera run whose markers are the CSI run's markers."""
+    for run in sorted(CAMERA_RUNS.glob("camera-20*"), reverse=True):
+        if (run / MARKERS).is_file() and read_trials(run / MARKERS).equals(trials):
+            return run
+    return None
+
 
 def system_trials(
     run: Path, model: str | None, trials: pl.DataFrame, args
@@ -69,10 +88,19 @@ def system_trials(
 def main() -> None:
     """Analyse one live session."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--csi-run", type=Path, required=True)
-    parser.add_argument("--camera-run", type=Path)
+    parser.add_argument(
+        "--csi-run", type=Path, help="default: the newest CSI run with markers"
+    )
+    parser.add_argument(
+        "--camera-run", type=Path, help="default: the camera run with the same markers"
+    )
+    parser.add_argument(
+        "--no-camera", action="store_true", help="analyse the CSI detector only"
+    )
     parser.add_argument("--csi-model", help="model ID in the CSI log (if several)")
-    parser.add_argument("--onsets", type=Path, help="fall onset annotation CSV")
+    parser.add_argument(
+        "--onsets", type=Path, help="fall onset CSV (default: <csi run>/onsets.csv)"
+    )
     parser.add_argument("--unknown", choices=UNKNOWN_POLICIES, default="ignore")
     parser.add_argument("--rule", choices=WINDOW_RULES, default="centre")
     parser.add_argument("--output", type=Path, help="default: <csi run>/live-analysis")
@@ -86,10 +114,30 @@ def main() -> None:
         "--no-network", action="store_true", help="skip the journal delivery metrics"
     )
     args = parser.parse_args()
+    if args.csi_run is None:
+        args.csi_run = newest_session(DETECTOR_RUNS, "native-20*")
+        if args.csi_run is None:
+            parser.error(
+                f"no CSI run with {MARKERS} in {DETECTOR_RUNS}; run the live test first"
+            )
+    trials = read_trials(args.csi_run / MARKERS)
+    if args.no_camera:
+        args.camera_run = None
+    elif args.camera_run is None:
+        args.camera_run = matching_camera_run(trials)
+        if args.camera_run is None:
+            parser.error(
+                f"no camera run in {CAMERA_RUNS} has the markers of {args.csi_run}; "
+                "pass --camera-run, or --no-camera for CSI only"
+            )
+    if args.onsets is None and (args.csi_run / "onsets.csv").is_file():
+        args.onsets = args.csi_run / "onsets.csv"
+    print("CSI run:   ", args.csi_run)
+    print("Camera run:", args.camera_run or "none")
+    print("Onsets:    ", args.onsets or f"none (put onsets.csv in {args.csi_run})")
     output = args.output or args.csi_run / "live-analysis"
     (output / "figures").mkdir(parents=True, exist_ok=True)
 
-    trials = read_trials(args.csi_run / MARKERS)
     if args.camera_run is not None:
         camera_markers = read_trials(args.camera_run / MARKERS)
         if not camera_markers.equals(trials):

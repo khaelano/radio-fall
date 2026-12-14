@@ -302,10 +302,13 @@ batch arrivals.
 ### Analysis
 
 ```sh
-uv run --no-sync python tools/thesis/live_analysis.py \
-    --csi-run data/experiments/detector/native-<stamp> \
-    --camera-run data/experiments/camera/camera-<stamp> --onsets <onsets.csv>
+uv run --no-sync python tools/thesis/live_analysis.py
 ```
+
+With no options it takes the newest CSI run that holds `trials.jsonl`, the
+camera run with the same markers, and `onsets.csv` from the CSI run directory
+(put the onset annotation there; without it, latency is skipped).
+`--csi-run`, `--camera-run`, `--onsets` and `--no-camera` override this.
 
 Writes `trials.csv` (both systems per trial), `metrics.csv` and confusion
 figures (single values), `latency.csv`/`latency.json` (mean, min and max over

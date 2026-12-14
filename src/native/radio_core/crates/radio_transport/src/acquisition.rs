@@ -233,9 +233,21 @@ impl<T: FrameIo> Acquisition<T> {
                         {
                             return Err("gateway status identity/boot/readiness mismatch".into());
                         }
+                        // A latched relay fault has already stopped the
+                        // transmitter (the companion sends it CGSP); waiting
+                        // for the reference to go stale only lengthens the gap.
+                        let relay_fault = (status["relay_fault"] == true).then(|| {
+                            status["relay_failure_reason"]
+                                .as_str()
+                                .unwrap_or("unknown")
+                                .to_owned()
+                        });
                         self.health.status_ns = Some(arrival);
                         self.health.gateway = Some(status.clone());
                         self.acceptor.event("gateway_status", arrival, status)?;
+                        if let Some(reason) = relay_fault {
+                            return Err(format!("reference relay fault: {reason}").into());
+                        }
                     }
                     24 => {
                         // Validate wire integrity immediately, before retaining raw bytes.
@@ -256,6 +268,12 @@ impl<T: FrameIo> Acquisition<T> {
                             )?;
                             if event.kind == 23 && event.data.starts_with(b"CGST") {
                                 self.receivers.observe(&event.data, arrival)?;
+                            } else if event.kind == 21 && event.data == b"error" {
+                                // During a run the host relays only clock
+                                // exchanges, which the transmitter always
+                                // answers; "error" is the gateway declining to
+                                // queue the request on a faulted relay link.
+                                return Err("reference relay could not forward a request".into());
                             } else if let Some(reference) = &mut self.reference {
                                 match event.kind {
                                     21 => {

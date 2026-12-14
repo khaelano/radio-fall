@@ -26,5 +26,15 @@ uint32_t rr_retries(void);
 size_t rr_queued_bytes(void);
 size_t rr_queue_peak(void);
 uint8_t rr_channel(void);
+/* Link health since the previous call; maxima reset on each call. */
+typedef struct {
+    uint32_t max_silence_us, max_send_gap_us, max_encode_us, queue_peak;
+    /* Cumulative: packet times seen after the poll's own clock reading. */
+    uint32_t clock_anomalies;
+    /* The local peer_timeout, if one fired: readiness and silence then. */
+    bool timed_out, timeout_ready;
+    int32_t timeout_silence_ms;
+} rr_diagnostics_t;
+void rr_take_diagnostics(rr_diagnostics_t *out);
 
 #endif

@@ -7,6 +7,9 @@ use crate::{
 };
 use std::time::Duration;
 
+/// Longer than the transmitter's three-second control lease.
+const TRANSMITTER_IDLE_TIMEOUT: Duration = Duration::from_millis(4_000);
+
 /// Verified preflight evidence; configuration does not itself authorize scores.
 pub struct Configured {
     pub run: u64,
@@ -155,7 +158,19 @@ pub fn configure<T: FrameIo>(
     if gateway["configured"] != false {
         return Err("gateway already configured; explicit run shutdown required".into());
     }
-    let transmitter = controller.discover(true, Duration::from_secs(2))?;
+    let mut transmitter = controller.discover(true, Duration::from_secs(2))?;
+    // A run restarted at once can find the transmitter still sensing for the
+    // previous run when the relay lost its stop command. The transmitter would
+    // refuse the new configuration; its control lease ends the old run within
+    // three seconds without host traffic, so wait for that instead.
+    let idle_deadline = std::time::Instant::now() + TRANSMITTER_IDLE_TIMEOUT;
+    while transmitter["radio_active"] == true {
+        if std::time::Instant::now() >= idle_deadline {
+            return Err("transmitter still sensing for an earlier run".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        transmitter = controller.discover(true, Duration::from_secs(2))?;
+    }
     if transmitter["mac"] != transmitter_mac
         || transmitter["role"] != "transmitter"
         || transmitter["target"] != "esp32c5"

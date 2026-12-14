@@ -21,7 +21,33 @@ static uint8_t mac[6];
 static uint64_t active_run;
 static bool active, stop_sent;
 static QueueHandle_t usb_commands;
-static uint64_t last_metrics;
+static uint64_t last_metrics, last_loop, max_loop_us;
+static uint32_t take_loop_max(void)
+{
+    uint64_t value = max_loop_us; max_loop_us = 0;
+    return value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+}
+/* Once a second, the companion's own view of the link for the host journal. */
+static void send_diagnostics(void)
+{
+    rr_diagnostics_t link; rr_take_diagnostics(&link);
+    const uint32_t values[] = {
+        [RR_DIAG_MAX_LOOP_US] = take_loop_max(),
+        [RR_DIAG_MAX_SEND_US] = gw_io_take_longest_send_us(),
+        [RR_DIAG_SEND_STALLS] = gw_io_send_stalls(),
+        [RR_DIAG_MAC_FAILURES] = gw_io_mac_failures(),
+        [RR_DIAG_SEND_REJECTS] = gw_io_send_rejects(),
+        [RR_DIAG_FREE_HEAP] = esp_get_free_heap_size(),
+        [RR_DIAG_MIN_FREE_HEAP] = esp_get_minimum_free_heap_size(),
+        [RR_DIAG_MAX_ENCODE_US] = link.max_encode_us,
+        [RR_DIAG_MAX_SILENCE_US] = link.max_silence_us,
+        [RR_DIAG_QUEUE_PEAK] = link.queue_peak,
+    };
+    _Static_assert(4 + sizeof(values) == RR_DIAG_SIZE, "diagnostics layout");
+    uint8_t d[RR_DIAG_SIZE] = {'C', 'R', 'D', 'G'};
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); ++i) wl_w32(d + 4 + 4 * i, values[i]);
+    rr_send(RR_DIAG_TYPE, d, sizeof(d));
+}
 static void from_uart(uint8_t type, const uint8_t *p, size_t size, void *context)
 {
     (void)context;
@@ -43,7 +69,7 @@ static bool to_uart(uint8_t type, const uint8_t *p, size_t size, void *context)
 }
 static void status(void)
 {
-    char p[1000];
+    char p[1300];
     int size = snprintf(p, sizeof(p),
         "{\"role\":\"relay\",\"target\":\"esp32c6\",\"mac\":\"" MACSTR "\","
         "\"firmware_version\":\"1\",\"protocol_version\":3,\"relay_version\":1,"
@@ -52,14 +78,17 @@ static void status(void)
         "\"relay_peer_changes\":%lu,\"relay_retries\":%lu,\"relay_queued_bytes\":%u,"
         "\"configured\":%s,\"channel\":%u,\"uart_tx_gpio\":%u,\"uart_rx_gpio\":%u,"
         "\"uart_baud\":%u,\"uart_errors\":%lu,\"uart_received\":%lu,"
-        "\"board\":\"%s\",\"antenna\":\"%s\",\"free_heap_bytes\":%lu}",
+        "\"board\":\"%s\",\"antenna\":\"%s\",\"free_heap_bytes\":%lu,"
+        "\"minimum_free_heap_bytes\":%lu,\"send_stalls\":%lu,\"send_rejects\":%lu,\"mac_failures\":%lu}",
         MAC2STR(mac), rr_paired() ? "true" : "false", rr_ready() ? "true" : "false",
         rr_faulted() ? "true" : "false", rr_failure_reason(), (unsigned long)rr_drops(),
         (unsigned long)rr_peer_changes(), (unsigned long)rr_retries(), (unsigned)rr_queued_bytes(),
         active ? "true" : "false", (unsigned)rr_channel(), CONFIG_CSI_REFERENCE_UART_TX,
         CONFIG_CSI_REFERENCE_UART_RX, CONFIG_CSI_REFERENCE_UART_BAUD,
         (unsigned long)uart_ref_errors(), (unsigned long)uart_ref_received(),
-        csi_board_name(), csi_board_antenna(), (unsigned long)esp_get_free_heap_size());
+        csi_board_name(), csi_board_antenna(), (unsigned long)esp_get_free_heap_size(),
+        (unsigned long)esp_get_minimum_free_heap_size(), (unsigned long)gw_io_send_stalls(),
+        (unsigned long)gw_io_send_rejects(), (unsigned long)gw_io_mac_failures());
     if (size > 0 && size < sizeof(p)) gw_usb_write(CSI_SERIAL_TYPE_DEVICE_STATUS,
                                                    (const uint8_t *)p, size);
 }
@@ -108,6 +137,8 @@ void app_main(void)
             rr_receive(message.source, message.data, message.size);
         rr_poll();
         uint64_t now = esp_timer_get_time();
+        if (last_loop && now - last_loop > max_loop_us) max_loop_us = now - last_loop;
+        last_loop = now;
         if (active && rr_ready() && now - last_metrics >= 1000000) {
             uint8_t metrics[RR_STATS_SIZE] = {'C','R','S','T'};
             wl_w32(metrics + 4, rr_queued_bytes());
@@ -116,6 +147,7 @@ void app_main(void)
             wl_w32(metrics + 16, uart_ref_errors());
             wl_w32(metrics + 20, uart_ref_received());
             rr_send(RR_STATS_TYPE, metrics, sizeof(metrics));
+            send_diagnostics();
             last_metrics = now;
         }
         if (uart_ref_faulted()) rr_fail("uart_fault");

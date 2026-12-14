@@ -100,6 +100,12 @@ static inline int xSemaphoreTake(void *m,unsigned t){
     (void)m;(void)t;if(test_queue_locked)return 0;test_queue_locked=1;return 1;
 }
 static inline int xSemaphoreGive(void *m){(void)m;assert(test_queue_locked);test_queue_locked=0;return 1;}
+/* A critical section masks interrupts: it must never nest or be held while
+ * another producer (the UART during compression) runs. */
+typedef struct {int locked;} portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED {0}
+#define portENTER_CRITICAL(m) do{assert(!(m)->locked);(m)->locked=1;}while(0)
+#define portEXIT_CRITICAL(m) do{assert((m)->locked);(m)->locked=0;}while(0)
 static inline int nvs_open(const char *n,int mode,nvs_handle_t *h){(void)n;(void)mode;*h=1;return 0;}
 static inline int nvs_get_u32(int h,const char *k,uint32_t *v){(void)h;*v=!strcmp(k,"boot")?1:0;return 0;}
 static inline int nvs_set_u32(int h,const char *k,uint32_t v){(void)h;(void)k;(void)v;return 0;}
@@ -225,10 +231,37 @@ int main(int argc,char **argv){
     }else if(!strcmp(argv[1],"timeout")){
         rr_session_active(true);test_now+=RR_PEER_TIMEOUT_US;rr_poll();
         assert(rr_faulted()&&!strcmp(rr_failure_reason(),"peer_timeout"));
+        rr_diagnostics_t d;rr_take_diagnostics(&d);
+        assert(d.timed_out&&d.timeout_ready&&d.timeout_silence_ms==RR_PEER_TIMEOUT_US/1000);
+    }else if(!strcmp(argv[1],"clock_order")){
+        /* A packet stamped after the poll's clock reading is fresh, not a
+         * wrapped two-second silence. */
+        rr_session_active(true);test_now+=5000;receive_peer(5,123456,local_nonce,NULL);
+        test_now-=1000;rr_poll();assert(!rr_faulted());
+        rr_diagnostics_t d;rr_take_diagnostics(&d);
+        assert(d.clock_anomalies==1&&!d.timed_out);
+        return 0;
     }else if(!strcmp(argv[1],"overflow")){
         uint8_t p[1200]={0};unsigned count=0;
         while(rr_send(23,p,sizeof(p)))++count;
-        assert(count==54&&rr_faulted()&&!strcmp(rr_failure_reason(),"source_overflow"));
+        assert(count==RR_QUEUE_BYTES/1203&&rr_faulted()&&!strcmp(rr_failure_reason(),"source_overflow"));
+    }else if(!strcmp(argv[1],"wrap")){
+        /* Push several ring capacities through, with odd frame sizes so
+         * headers and payloads straddle the end of the ring. */
+        unsigned sent=0;
+        while(outgoing_count<3*RR_QUEUE_BYTES/7){ /* 7-byte frames */
+            while(rr_queued_bytes()<RR_QUEUE_BYTES/2){
+                uint8_t p[4];wl_w32(p,sent++);assert(rr_send(23,p,sizeof(p)));
+            }
+            rr_poll();assert(!rr_faulted());
+            assert(wl_stream_receive(&remote_stream,wl_u32(captured+28),captured+RR_HEADER,
+                wl_u16(captured+37),remote_delivery,NULL));
+            receive_peer(5,123456,local_nonce,NULL);test_now+=1000;
+        }
+        rr_diagnostics_t d;rr_take_diagnostics(&d);
+        assert(d.queue_peak>=RR_QUEUE_BYTES/2&&d.queue_peak<RR_QUEUE_BYTES);
+        rr_take_diagnostics(&d);assert(!d.max_encode_us&&!d.max_silence_us);
+        return 0;
     }else if(!strcmp(argv[1],"delivery")){
         wl_slot_t bad={.size=3,.sequence=0,.data={1,255,255}};
         receive_peer(5,123456,local_nonce,&bad);
@@ -291,7 +324,9 @@ int main(int argc,char **argv){
         "traffic",
         "expiry",
         "timeout",
+        "clock_order",
         "overflow",
+        "wrap",
         "delivery",
         "peerfault",
         "maximum",

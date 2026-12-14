@@ -6,7 +6,13 @@ static QueueHandle_t incoming;
 static uint16_t incoming_maximum;
 static SemaphoreHandle_t tx_lock,usb_lock;
 static volatile bool busy;
-static volatile uint32_t rx_drops,mac_failures;
+static volatile uint32_t rx_drops,mac_failures,send_stalls,send_rejects;
+/* A send whose completion callback never arrives would otherwise leave the
+ * sender busy forever: a receiver could then neither upload nor report its
+ * return, and every later send on that board would fail. Release it after a
+ * bound far above the slowest completion seen (about 110 ms with retries). */
+#define GW_SEND_STALL_US 500000ULL
+static volatile uint64_t busy_since,longest_busy_us;
 static portMUX_TYPE metric_lock=portMUX_INITIALIZER_UNLOCKED;
 static bool measuring,tracked_send;
 static uint64_t send_started,send_deadline;
@@ -22,21 +28,38 @@ static void wake_worker(void)
     portENTER_CRITICAL(&metric_lock);void (*wakeup)(void *)=worker_wakeup;void *context=worker_context;portEXIT_CRITICAL(&metric_lock);
     if(wakeup)wakeup(context);
 }
+/* Caller holds metric_lock. */
+static void record_send(uint64_t completed,bool failed)
+{
+    if(!measuring||!tracked_send)return;
+    uint64_t elapsed=completed-send_started;
+    uint32_t duration=elapsed>UINT32_MAX?UINT32_MAX:(uint32_t)elapsed;
+    ++send_stats.samples;send_stats.total_us+=duration;
+    if(duration<send_stats.minimum_us)send_stats.minimum_us=duration;
+    if(duration>send_stats.maximum_us)send_stats.maximum_us=duration;
+    if(failed){++send_stats.failures;if(duration>send_stats.maximum_failure_us)send_stats.maximum_failure_us=duration;}
+    if(completed>send_deadline)++send_stats.late;
+}
 static void sent(const esp_now_send_info_t *info,esp_now_send_status_t status)
 {
     (void)info;if(status!=ESP_NOW_SEND_SUCCESS)++mac_failures;
     uint64_t completed=esp_timer_get_time();
     portENTER_CRITICAL(&metric_lock);
-    if(measuring&&tracked_send){
-        uint64_t elapsed=completed-send_started;
-        uint32_t duration=elapsed>UINT32_MAX?UINT32_MAX:(uint32_t)elapsed;
-        ++send_stats.samples;send_stats.total_us+=duration;
-        if(duration<send_stats.minimum_us)send_stats.minimum_us=duration;
-        if(duration>send_stats.maximum_us)send_stats.maximum_us=duration;
-        if(status!=ESP_NOW_SEND_SUCCESS){++send_stats.failures;if(duration>send_stats.maximum_failure_us)send_stats.maximum_failure_us=duration;}
-        if(completed>send_deadline)++send_stats.late;
-    }
-    tracked_send=false;portEXIT_CRITICAL(&metric_lock);busy=false;wake_worker();
+    record_send(completed,status!=ESP_NOW_SEND_SUCCESS);
+    tracked_send=false;
+    uint64_t held=completed-busy_since;if(busy&&held>longest_busy_us)longest_busy_us=held;
+    portEXIT_CRITICAL(&metric_lock);busy=false;wake_worker();
+}
+/* Release a sender whose completion was lost; callers poll this when idle-checking. */
+static void recover_stalled_send(void)
+{
+    if(!busy)return;
+    uint64_t now=esp_timer_get_time();
+    portENTER_CRITICAL(&metric_lock);
+    bool stalled=busy&&now-busy_since>=GW_SEND_STALL_US;
+    if(stalled){record_send(now,true);busy=false;tracked_send=false;++send_stalls;}
+    portEXIT_CRITICAL(&metric_lock);
+    if(stalled)wake_worker();
 }
 static void received(const esp_now_recv_info_t *info,const uint8_t *data,int n)
 {
@@ -62,9 +85,17 @@ void gw_io_init_sized(uint16_t maximum_payload)
 QueueHandle_t gw_incoming(void){return incoming;}
 uint32_t gw_io_drops(void){return rx_drops;}
 uint32_t gw_io_mac_failures(void){return mac_failures;}
-bool gw_send_idle(void){return !busy;}
+bool gw_send_idle(void){recover_stalled_send();return !busy;}
+uint32_t gw_io_send_stalls(void){return send_stalls;}
+uint32_t gw_io_send_rejects(void){return send_rejects;}
+uint32_t gw_io_take_longest_send_us(void)
+{
+    portENTER_CRITICAL(&metric_lock);uint64_t value=longest_busy_us;longest_busy_us=0;portEXIT_CRITICAL(&metric_lock);
+    return value>UINT32_MAX?UINT32_MAX:(uint32_t)value;
+}
 bool gw_measure_sends_begin(uint64_t deadline,bool enabled)
 {
+    recover_stalled_send();
     if(busy)return false;
     portENTER_CRITICAL(&metric_lock);
     memset(&send_stats,0,sizeof(send_stats));send_stats.minimum_us=UINT32_MAX;
@@ -73,6 +104,7 @@ bool gw_measure_sends_begin(uint64_t deadline,bool enabled)
 }
 bool gw_measure_sends_finish(gw_send_stats_t *stats)
 {
+    recover_stalled_send();
     if(busy)return false;
     portENTER_CRITICAL(&metric_lock);*stats=send_stats;measuring=false;
     portEXIT_CRITICAL(&metric_lock);
@@ -100,25 +132,27 @@ bool gw_peer_set_mcs(const uint8_t *mac,uint8_t mcs)
 bool gw_send(const uint8_t *mac,const void *p,size_t n,uint32_t wait_ms)
 {
     if(xSemaphoreTake(tx_lock,0)!=pdTRUE)return false;
+    recover_stalled_send();
     if(busy){xSemaphoreGive(tx_lock);return false;}
     portENTER_CRITICAL(&metric_lock);
     tracked_send=measuring&&n>=4&&(!memcmp(p,"CGWY",4)||!memcmp(p,"CGPL",4)||!memcmp(p,"CGPQ",4));
-    send_started=esp_timer_get_time();portEXIT_CRITICAL(&metric_lock);
+    send_started=busy_since=esp_timer_get_time();portEXIT_CRITICAL(&metric_lock);
     busy=true;esp_err_t err=esp_now_send(mac,p,n);
-    if(err!=ESP_OK){tracked_send=false;busy=false;}
+    if(err!=ESP_OK){tracked_send=false;busy=false;++send_rejects;}
     uint64_t until=esp_timer_get_time()+(uint64_t)wait_ms*1000;
     while(busy && (uint64_t)esp_timer_get_time()<until)vTaskDelay(1);
     bool ok=err==ESP_OK; /* MAC result is not application acceptance. */
     xSemaphoreGive(tx_lock);return ok;
 }
-bool gw_usb_write(uint8_t type,const uint8_t *p,size_t n)
+bool gw_usb_write_wait(uint8_t type,const uint8_t *p,size_t n,uint32_t wait_ms)
 {
-    if(xSemaphoreTake(usb_lock,pdMS_TO_TICKS(20))!=pdTRUE)return false;
+    if(xSemaphoreTake(usb_lock,pdMS_TO_TICKS(wait_ms))!=pdTRUE)return false;
     static uint8_t raw[CSI_SERIAL_MAX_RAW_SIZE],frame[CSI_SERIAL_MAX_FRAME_SIZE];
     size_t size=csi_serial_encode_frame(type,p,n,raw,sizeof(raw),frame,sizeof(frame));
-    bool ok=size&&usb_serial_jtag_write_bytes(frame,size,pdMS_TO_TICKS(20))==(int)size;
+    bool ok=size&&usb_serial_jtag_write_bytes(frame,size,pdMS_TO_TICKS(wait_ms))==(int)size;
     xSemaphoreGive(usb_lock);return ok;
 }
+bool gw_usb_write(uint8_t type,const uint8_t *p,size_t n){return gw_usb_write_wait(type,p,n,20);}
 bool gw_usb_read(uint8_t *type,uint8_t *p,size_t *n)
 {
     static uint8_t encoded[CSI_SERIAL_MAX_ENCODED_SIZE],raw[CSI_SERIAL_MAX_RAW_SIZE];

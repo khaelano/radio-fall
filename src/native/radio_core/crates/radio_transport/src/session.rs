@@ -37,9 +37,17 @@ use std::{
 /// Error returned by a sink to end the session without counting as a radio failure.
 pub const SINK_STOPPED: &str = "session consumer stopped";
 
+/// Gateway status arrives over local USB once a second.
 const STATUS_TIMEOUT_NS: u64 = 2_500_000_000;
+/// Receiver status, rounds and clock answers cross the companion relay. Its
+/// link rides through stalls of up to two seconds (`RR_PEER_TIMEOUT_US`), so
+/// this evidence may arrive late; a latched relay fault still ends the run
+/// at once through the gateway status.
+const RELAYED_TIMEOUT_NS: u64 = 4_000_000_000;
 const PENDING_POLICY: (usize, u64) = (256, 750_000_000);
-const REFERENCE_POLICY: (u64, u64) = (1_000_000_000, 2_500_000_000);
+const REFERENCE_POLICY: (u64, u64) = (1_000_000_000, RELAYED_TIMEOUT_NS);
+/// Re-send a clock exchange left unanswered this long.
+const EXCHANGE_RETRY_NS: u64 = 500_000_000;
 const OBSERVE_INTERVAL_NS: u64 = 100_000_000;
 /// How often an absent gateway USB node is looked for.
 const DEVICE_POLL: Duration = Duration::from_millis(250);
@@ -286,12 +294,15 @@ pub fn run(config: &SessionConfig, stop: &AtomicBool, sink: &mut impl Sink) -> R
         };
         let persistent = !transient(&error);
         attempt = if progress.accepted { 1 } else { attempt + 1 };
+        // A run that delivered data restarts at once: every second of delay is
+        // a second without CSI. Startup itself waits for the relay and for the
+        // transmitter's previous run to end. Repeated failures back off.
         let delay = if persistent {
             config.maximum_restart_delay_ms
         } else {
             config
                 .restart_delay_ms
-                .saturating_mul(attempt)
+                .saturating_mul(attempt - 1)
                 .min(config.maximum_restart_delay_ms)
         };
         let stopping = stop.load(Ordering::Acquire);
@@ -342,6 +353,7 @@ fn run_once(
         "bin_hz": config.bin_hz,
         "delivery_grace_ms": config.delivery_grace_ms,
         "status_timeout_ns": STATUS_TIMEOUT_NS,
+        "receiver_status_timeout_ns": RELAYED_TIMEOUT_NS,
         "pending_capacity": PENDING_POLICY.0,
         "pending_timeout_ns": PENDING_POLICY.1,
         "reference_interval_ns": REFERENCE_POLICY.0,
@@ -390,6 +402,7 @@ fn run_once(
             })).collect::<Vec<_>>(),
             "interval_ns": REFERENCE_POLICY.0,
             "timeout_ns": REFERENCE_POLICY.1,
+            "retry_ns": EXCHANGE_RETRY_NS,
             "minimum_drift_span_us": 10_000_000u64,
         }),
     )?;
@@ -397,7 +410,7 @@ fn run_once(
         run,
         configured.transmitter_boot,
         configured.receivers.clone(),
-        STATUS_TIMEOUT_NS,
+        RELAYED_TIMEOUT_NS,
     )?;
     let acceptor = Acceptor::awaiting_receivers(
         Identities {
@@ -423,7 +436,8 @@ fn run_once(
         configured.clock,
         initial_ns,
         REFERENCE_POLICY,
-    )?;
+    )?
+    .with_retry(EXCHANGE_RETRY_NS)?;
     let grid = Arc::new(Mutex::new(Grid::new(
         configured.receivers.to_vec(),
         monotonic_ns(),
@@ -583,6 +597,10 @@ mod tests {
             "could not open gateway port: No such file or directory (os error 2)",
             "could not open gateway port: Permission denied (os error 13)",
             "reference failed or stale",
+            "reference relay fault: peer_timeout",
+            "reference relay fault: peer_queue_lock",
+            "reference relay could not forward a request",
+            "transmitter still sensing for an earlier run",
             "receiver/transmitter boot or clock discontinuity",
             "native record queue overflow",
             "wireless reference handshake timed out",

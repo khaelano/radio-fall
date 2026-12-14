@@ -46,18 +46,20 @@ The detector feed and `NativeAcquisition` both use it.
 
 | Stage | Execution | Bound |
 | --- | --- | --- |
-| USB read and framing | Session thread, raw serial with 200 ms read timeout | 4 KiB reads; frames above the envelope limit are counted and fail the run |
+| USB read and framing | Dedicated reader thread, raw serial; the session thread waits up to 200 ms for frames | 4 KiB reads into a 16,384-read (64 MiB) backlog, so a journal write blocked on disk never stops the port being drained; frames above the envelope limit are counted and fail the run |
 | Receiver evidence wait | Session thread | 256 envelopes, 750 ms for current receiver status |
 | Acceptance | Session thread | Journal flush before ACK; 4,096 remembered batch identities |
 | Record handoff to Python | `NativeAcquisition` queue, polled by `LiveRadio` | 65,536 records; overflow fails the run |
 | Detector handoff | Bounded channel to the detection coordinator | Packet capacity setting; overflow fails the run |
 | CSV and session recording | Native writer thread | 32 MiB admitted and in-progress bytes; five-second flush |
 
-Gateway status must arrive within 2.5 s, and clock and authoritative round
-evidence must stay fresh within 2.5 s; otherwise the run fails. A failed run
-journals `run_interrupted`; every failure starts a fresh run after a linear
-backoff, or after 30 s for failures that recur until hardware, firmware or
-storage changes. While the gateway USB node is missing, the session waits for
+Gateway status must arrive within 2.5 s. Evidence relayed through the
+companion (clock answers, authoritative rounds and receiver status) must stay
+fresh within 4 s; an unanswered clock exchange is re-sent after 500 ms. A relay
+fault in gateway status ends the run at once. Otherwise the run fails when a
+bound is exceeded. A failed run journals `run_interrupted`; the first restart
+is immediate and repeated failures back off linearly, or wait 30 s for failures
+that recur until hardware, firmware or storage changes. While the gateway USB node is missing, the session waits for
 it without starting runs (see [automatic radio recovery](automatic-radio-recovery.md)).
 Python never runs on the session thread, so GIL or GUI stalls delay only record
 delivery and display. The ACK certifies the native envelope journal, not the

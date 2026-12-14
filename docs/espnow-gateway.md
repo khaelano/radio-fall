@@ -23,7 +23,10 @@ channel 44 and CGCF-v7 backhaul on channel 11: HT20 MCS3, 125 ms slots, a 5 ms
 departure guard, 10 ms return reserve, 96-record queues, 750 ms retention,
 four outstanding batches, 64 records per slot, and no application ACKs/retries.
 Policy and ordered identities retain their original fingerprints. Reference
-traffic separately uses MCS0. See [configuration details](radio-configuration.md)
+traffic separately uses MCS0. Per-turn rate fallback was tried on 14 December
+2026 and rejected: MCS0 carried only 17 envelopes per turn (MCS3: 27.6), lower
+rates showed no fewer failures, and weak-link turns were scattered rather than
+sustained. The configured MCS stays fixed. See [configuration details](radio-configuration.md)
 and the [measured relay results and limits](uart-transmitter-relay.md#verification).
 
 Older reports below describe historical policies and filenames. Their presets
@@ -43,6 +46,13 @@ idf.py -C "$CSI_PROJECT" -B "$CSI_BUILD" \
   -D IDF_TARGET="$CSI_TARGET" -D SDKCONFIG="$CSI_BUILD/sdkconfig" \
   -D SDKCONFIG_DEFAULTS="$CSI_PROJECT/sdkconfig.defaults" build
 ```
+
+The deployed C5 receivers are not default builds: they append
+`receiver/sdkconfig.defaults.esp32c5`, `receiver/sdkconfig.event_upload` and
+`common/sdkconfig.performance160` (status reports `upload_worker: event` and
+`cpu_max_mhz: 160`). A default build uses the legacy upload worker at 80 MHz,
+which on 14 December 2026 carried about a third fewer envelopes per slot and
+halved delivered records. Check both status fields before and after flashing.
 
 For a XIAO C6 gateway, append the receiver's
 `sdkconfig.defaults.xiao_esp32c6` overlay to `SDKCONFIG_DEFAULTS`; the shared board

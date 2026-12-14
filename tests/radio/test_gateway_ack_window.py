@@ -99,11 +99,14 @@ void gw_io_init(void){}
 QueueHandle_t gw_incoming(void){return (void *)1;}
 uint32_t gw_io_drops(void){return 0;}
 uint32_t gw_io_mac_failures(void){return 0;}
+uint32_t gw_io_send_stalls(void){return 0;}
+uint32_t gw_io_send_rejects(void){return 0;}
 bool gw_send_idle(void){return sender_idle;}
 void gw_peer(const uint8_t *m,bool h){(void)m;(void)h;}
 bool gw_peer_set_mcs(const uint8_t *m,uint8_t rate){(void)m;return rate<=3;}
 bool gw_send(const uint8_t *m,const void *p,size_t n,uint32_t w){(void)m;(void)w;if(!sender_idle)return false;++sends;memcpy(last_sent,p,n);last_size=n;return true;}
 bool gw_usb_write(uint8_t t,const uint8_t *p,size_t n){(void)t;(void)p;(void)n;return usb_accept;}
+bool gw_usb_write_wait(uint8_t t,const uint8_t *p,size_t n,uint32_t w){(void)w;return gw_usb_write(t,p,n);}
 bool gw_usb_read(uint8_t *t,uint8_t *p,size_t *n){(void)t;(void)p;(void)n;return false;}
 int main(int argc,char **argv){
  usb_accept=false;relay_used=4;assert(relay_flush());

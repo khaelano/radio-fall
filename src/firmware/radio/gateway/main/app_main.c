@@ -35,11 +35,16 @@ static uint64_t last_seen[4];
 static uint8_t relay_usb[WL_PAYLOAD+1];
 static size_t relay_used=1;
 static uint32_t relay_peer_queued,relay_peer_peak,relay_peer_retries,relay_uart_errors;
+/* Latest companion diagnostics (RR_DIAG_TYPE); absent from older companions. */
+static uint32_t relay_diag[(RR_DIAG_SIZE-4)/4];
+static bool relay_diag_seen;
 static bool relay_flush(void)
 {
     if(relay_used==1)return true;
     relay_usb[0]=0;
-    bool ok=gw_usb_write(WL_USB_RESPONSE,relay_usb,relay_used);
+    /* The relay stream is lossless: one lost frame ends the run. Wait out a
+     * short host pause (CSI frames keep the 20 ms bound and are dropped). */
+    bool ok=gw_usb_write_wait(WL_USB_RESPONSE,relay_usb,relay_used,configured?250:20);
     relay_used=1;
     if(!ok){
         ++usb_errors;
@@ -56,6 +61,12 @@ static bool relay_received(uint8_t type,const uint8_t *p,size_t n,void *context)
         if(n!=RR_STATS_SIZE||memcmp(p,"CRST",4))return false;
         relay_peer_queued=wl_u32(p+4);relay_peer_peak=wl_u32(p+8);
         relay_peer_retries=wl_u32(p+12);relay_uart_errors=wl_u32(p+16);
+        return true;
+    }
+    if(type==RR_DIAG_TYPE){
+        if(n!=RR_DIAG_SIZE||memcmp(p,"CRDG",4))return false;
+        for(unsigned i=0;i<sizeof(relay_diag)/sizeof(relay_diag[0]);++i)relay_diag[i]=wl_u32(p+4+4*i);
+        relay_diag_seen=true;
         return true;
     }
     if(n+4>sizeof(relay_usb))return false;
@@ -121,6 +132,27 @@ static void status(void)
             (unsigned long)relay_peer_retries,(unsigned long)relay_uart_errors);
         if(extra<0||extra>=sizeof(p)-(n-1))return;
         n=n-1+extra;
+        /* Link diagnostics are optional: a status that would not fit is sent
+         * without them, never dropped, because a missing status ends the run. */
+        rr_diagnostics_t link;rr_take_diagnostics(&link);
+        char diag[360];int size=snprintf(diag,sizeof(diag),
+            ",\"relay_link\":{\"silence_ms\":%lu,\"send_gap_ms\":%lu,\"send_stalls\":%lu,\"send_rejects\":%lu,\"clock_anomalies\":%lu",
+            (unsigned long)(link.max_silence_us/1000),(unsigned long)(link.max_send_gap_us/1000),
+            (unsigned long)gw_io_send_stalls(),(unsigned long)gw_io_send_rejects(),(unsigned long)link.clock_anomalies);
+        if(link.timed_out&&size>0&&size<(int)sizeof(diag))size+=snprintf(diag+size,sizeof(diag)-size,
+            ",\"timeout\":{\"ready\":%s,\"silence_ms\":%ld}",link.timeout_ready?"true":"false",(long)link.timeout_silence_ms);
+        if(relay_diag_seen&&size>0&&size<(int)sizeof(diag))size+=snprintf(diag+size,sizeof(diag)-size,
+            ",\"peer\":{\"loop_ms\":%lu,\"send_ms\":%lu,\"stalls\":%lu,\"mac_fail\":%lu,\"rejects\":%lu,"
+            "\"min_heap\":%lu,\"encode_ms\":%lu,\"silence_ms\":%lu,\"queue_peak\":%lu}",
+            (unsigned long)(relay_diag[RR_DIAG_MAX_LOOP_US]/1000),(unsigned long)(relay_diag[RR_DIAG_MAX_SEND_US]/1000),
+            (unsigned long)relay_diag[RR_DIAG_SEND_STALLS],(unsigned long)relay_diag[RR_DIAG_MAC_FAILURES],
+            (unsigned long)relay_diag[RR_DIAG_SEND_REJECTS],(unsigned long)relay_diag[RR_DIAG_MIN_FREE_HEAP],
+            (unsigned long)(relay_diag[RR_DIAG_MAX_ENCODE_US]/1000),(unsigned long)(relay_diag[RR_DIAG_MAX_SILENCE_US]/1000),
+            (unsigned long)relay_diag[RR_DIAG_QUEUE_PEAK]);
+        if(size>0&&size+2<(int)sizeof(diag)&&(size_t)n+size+2<sizeof(p)){
+            diag[size++]='}';diag[size]=0;
+            memcpy(p+n-1,diag,size);n=n-1+size;p[n++]='}';p[n]=0;
+        }
     }
     if(n>0&&n<sizeof(p))gw_usb_write(CSI_SERIAL_TYPE_DEVICE_STATUS,(uint8_t *)p,n);
 }
@@ -231,7 +263,8 @@ void app_main(void)
 {
     csi_board_init();ESP_ERROR_CHECK(nvs_flash_init());
     boot=esp_random();ESP_ERROR_CHECK(esp_read_mac(mac,ESP_MAC_WIFI_STA));
-    usb_serial_jtag_driver_config_t usb={.tx_buffer_size=16384,.rx_buffer_size=4096};
+    /* About 170 ms of the ~290 KiB/s host stream, for host read pauses. */
+    usb_serial_jtag_driver_config_t usb={.tx_buffer_size=49152,.rx_buffer_size=4096};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     ESP_ERROR_CHECK(esp_netif_init());ESP_ERROR_CHECK(esp_event_loop_create_default());
     wifi_init_config_t wifi=WIFI_INIT_CONFIG_DEFAULT();ESP_ERROR_CHECK(esp_wifi_init(&wifi));

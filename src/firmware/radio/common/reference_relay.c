@@ -17,9 +17,18 @@ static bool paired, ready;
 static volatile bool active, fault;
 static const char *reason = "";
 static wl_stream_t stream;
+/* Source ring: producers (the UART task, status writers) append whole frames
+ * under a short critical section; the poll owner is the only consumer. The
+ * former mutex failed the run when a producer waited more than 5 ms. */
 static uint8_t queue[RR_QUEUE_BYTES];
-static size_t queued, queue_peak;
-static SemaphoreHandle_t queue_lock;
+static size_t queue_head, queued, queue_peak;
+static portMUX_TYPE queue_lock = portMUX_INITIALIZER_UNLOCKED;
+/* Diagnostics: longest wait between valid peer packets and between our own
+ * sends, longest encode, each since the last report. */
+static uint64_t max_silence_us, max_send_gap_us, max_encode_us, last_send_ok;
+static uint32_t clock_anomalies;
+static bool timed_out, timeout_ready;
+static int32_t timeout_silence_ms;
 static rr_receive_t deliver;
 static void *delivery_context;
 
@@ -38,11 +47,40 @@ bool rr_ready(void)
 }
 size_t rr_queued_bytes(void)
 {
-    if (!queue_lock) return 0;
-    xSemaphoreTake(queue_lock, portMAX_DELAY);
+    portENTER_CRITICAL(&queue_lock);
     size_t n = queued;
-    xSemaphoreGive(queue_lock);
+    portEXIT_CRITICAL(&queue_lock);
     return n;
+}
+static void ring_write(size_t at, const uint8_t *p, size_t n)
+{
+    size_t first = RR_QUEUE_BYTES - at < n ? RR_QUEUE_BYTES - at : n;
+    memcpy(queue + at, p, first); memcpy(queue, p + first, n - first);
+}
+static void ring_read(size_t at, uint8_t *p, size_t n)
+{
+    size_t first = RR_QUEUE_BYTES - at < n ? RR_QUEUE_BYTES - at : n;
+    memcpy(p, queue + at, first); memcpy(p + first, queue, n - first);
+}
+static void queue_clear(void)
+{
+    portENTER_CRITICAL(&queue_lock); queue_head = queued = 0; portEXIT_CRITICAL(&queue_lock);
+}
+static uint32_t take_max(uint64_t *value)
+{
+    uint64_t v = *value; *value = 0;
+    return v > UINT32_MAX ? UINT32_MAX : (uint32_t)v;
+}
+void rr_take_diagnostics(rr_diagnostics_t *out)
+{
+    out->max_silence_us = take_max(&max_silence_us);
+    out->max_send_gap_us = take_max(&max_send_gap_us);
+    out->max_encode_us = take_max(&max_encode_us);
+    out->queue_peak = (uint32_t)queue_peak;
+    out->clock_anomalies = clock_anomalies;
+    out->timed_out = timed_out;
+    out->timeout_ready = timeout_ready;
+    out->timeout_silence_ms = timeout_silence_ms;
 }
 size_t rr_queue_peak(void) { return queue_peak; }
 void rr_session_active(bool value) { active = value; }
@@ -63,8 +101,7 @@ void rr_init(uint8_t role, const uint8_t mac[6], rr_receive_t receive, void *con
 {
     local_role = role; memcpy(local_mac, mac, 6);
     deliver = receive; delivery_context = context;
-    queue_lock = xSemaphoreCreateMutex();
-    if (!queue_lock || role > 1) abort();
+    if (role > 1) abort();
     nonce = ((uint64_t)esp_random() << 32) | esp_random();
     if (!nonce) nonce = 1;
     nvs_handle_t nvs;
@@ -114,16 +151,19 @@ bool rr_pair(const uint8_t *p, size_t size)
 bool rr_send(uint8_t type, const uint8_t *p, size_t size)
 {
     if (fault || !paired || !type || size > WL_PAYLOAD - 4) return false;
-    if (xSemaphoreTake(queue_lock, pdMS_TO_TICKS(5)) != pdTRUE) {
-        rr_fail("queue_lock"); return false;
-    }
+    uint8_t header[3] = {type};
+    wl_w16(header + 1, size);
+    /* At most WL_PAYLOAD bytes are copied with interrupts masked: microseconds. */
+    portENTER_CRITICAL(&queue_lock);
     bool ok = size + 3 <= sizeof(queue) - queued;
     if (ok) {
-        queue[queued++] = type; wl_w16(queue + queued, size); queued += 2;
-        memcpy(queue + queued, p, size); queued += size;
+        size_t tail = (queue_head + queued) % sizeof(queue);
+        ring_write(tail, header, 3);
+        ring_write((tail + 3) % sizeof(queue), p, size);
+        queued += size + 3;
         if (queued > queue_peak) queue_peak = queued;
     }
-    xSemaphoreGive(queue_lock);
+    portEXIT_CRITICAL(&queue_lock);
     if (!ok) rr_fail("source_overflow");
     return ok;
 }
@@ -169,12 +209,11 @@ bool rr_receive(const uint8_t source[6], const uint8_t *p, size_t size)
         memset(&stream, 0, sizeof(stream)); ready = false; last_sent = 0;
         /* Requests admitted before a first handshake are retained. On an idle
          * restart old requests are discarded; callers must rediscover first. */
-        if (changes) {
-            xSemaphoreTake(queue_lock, portMAX_DELAY); queued = 0;
-            xSemaphoreGive(queue_lock);
-        }
+        if (changes) queue_clear();
     }
-    last_seen = esp_timer_get_time();
+    uint64_t seen = esp_timer_get_time();
+    if (last_seen && ready && seen - last_seen > max_silence_us) max_silence_us = seen - last_seen;
+    last_seen = seen;
     if (wl_u64(p + 20) != nonce) return true;
     if (p[6]) {
         if (!fault) {
@@ -200,8 +239,17 @@ void rr_poll(void)
 {
     if (!paired) return;
     uint64_t now = esp_timer_get_time();
-    if (active && (!ready || now - last_seen >= RR_PEER_TIMEOUT_US))
+    /* Signed: a packet stamped after this poll read the clock must count as
+     * fresh, not as an unsigned wrap to an enormous silence. */
+    int64_t silent = (int64_t)(now - last_seen);
+    if (silent < 0) { ++clock_anomalies; silent = 0; }
+    if (active && (!ready || silent >= (int64_t)RR_PEER_TIMEOUT_US)) {
+        if (!fault) {
+            timed_out = true; timeout_ready = ready;
+            timeout_silence_ms = (int32_t)(silent / 1000);
+        }
         rr_fail("peer_timeout");
+    }
     for (unsigned i = 0; i < WL_WINDOW; ++i)
         if (stream.tx[i].used && now - stream.tx[i].created >= RR_LIFETIME_US)
             rr_fail("packet_expired");
@@ -209,26 +257,32 @@ void rr_poll(void)
         static uint8_t logical[WL_LOGICAL], packed[WL_PAYLOAD];
         for (unsigned i = 0; i < WL_WINDOW; ++i) {
             if (stream.next_tx - stream.acknowledged >= WL_WINDOW) break;
-            xSemaphoreTake(queue_lock, portMAX_DELAY);
+            /* This task is the sole consumer and producers only append past
+             * head + available, so the snapshot's bytes stay put while they
+             * are copied and encoded outside the critical section. */
+            portENTER_CRITICAL(&queue_lock);
+            size_t head = queue_head, available = queued;
+            portEXIT_CRITICAL(&queue_lock);
             size_t n = 0;
-            while (n < queued) {
-                size_t frame = wl_u16(queue + n + 1) + 3;
+            while (n < available) {
+                uint8_t header[3];
+                ring_read((head + n) % sizeof(queue), header, sizeof(header));
+                size_t frame = wl_u16(header + 1) + 3;
                 if (frame > sizeof(logical) - n) break;
                 n += frame;
             }
-            if (!n) { xSemaphoreGive(queue_lock); break; }
-            memcpy(logical, queue, n);
-            xSemaphoreGive(queue_lock);
-            /* Compression can outlast the UART producer's 5 ms lock wait.
-             * This task is the sole queue consumer; producers only append.
-             * Encode our private prefix without holding their admission lock. */
+            if (!n) break;
+            ring_read(head, logical, n);
+            uint64_t started = esp_timer_get_time();
             size_t consumed = 0;
             size_t encoded = wl_encode_frames(logical, n, packed, sizeof(packed), &consumed);
+            uint64_t took = esp_timer_get_time() - started;
+            if (took > max_encode_us) max_encode_us = took;
             wl_slot_t *slot = encoded ? wl_stream_add(&stream, packed, encoded, now) : NULL;
             if (!slot) { rr_fail("encode_failed"); break; }
-            xSemaphoreTake(queue_lock, portMAX_DELAY);
-            memmove(queue, queue + consumed, queued - consumed); queued -= consumed;
-            xSemaphoreGive(queue_lock);
+            portENTER_CRITICAL(&queue_lock);
+            queue_head = (queue_head + consumed) % sizeof(queue); queued -= consumed;
+            portEXIT_CRITICAL(&queue_lock);
         }
     }
     if (!gw_send_idle()) return;
@@ -249,6 +303,9 @@ void rr_poll(void)
         csi_serial_write_u32(packet + size - 4, csi_serial_crc32(packet, size - 4));
     }
     if (gw_send(peer_mac, packet, size, 0)) {
+        if (last_send_ok && now > last_send_ok && now - last_send_ok > max_send_gap_us)
+            max_send_gap_us = now - last_send_ok;
+        last_send_ok = now;
         last_sent = now;
         if (chosen) { if (chosen->sent) ++retries; chosen->sent = now; }
     }
@@ -275,4 +332,5 @@ uint32_t rr_retries(void) { return 0; }
 size_t rr_queued_bytes(void) { return 0; }
 size_t rr_queue_peak(void) { return 0; }
 uint8_t rr_channel(void) { return 0; }
+void rr_take_diagnostics(rr_diagnostics_t *out) { memset(out, 0, sizeof(*out)); }
 #endif

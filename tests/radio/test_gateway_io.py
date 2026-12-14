@@ -69,7 +69,8 @@ static int last_phy,last_rate,rate_error;static unsigned rate_calls;
 static inline bool esp_now_is_peer_exist(const uint8_t *mac){(void)mac;return peer_registered;}
 static inline int esp_now_add_peer(const esp_now_peer_info_t *p){(void)p;return 0;}
 static inline int esp_now_set_peer_rate_config(const uint8_t *m,const esp_now_rate_config_t *r){(void)m;last_phy=r->phymode;last_rate=r->rate;++rate_calls;return rate_error;}
-static inline int esp_now_send(const uint8_t *mac,const void *p,size_t n){(void)mac;(void)p;(void)n;++sends;return 0;}
+static int send_error;
+static inline int esp_now_send(const uint8_t *mac,const void *p,size_t n){(void)mac;(void)p;(void)n;++sends;return send_error;}
 static inline int usb_serial_jtag_write_bytes(const void *p,size_t n,unsigned t){(void)p;(void)t;return n;}
 static inline int usb_serial_jtag_read_bytes(void *p,size_t n,unsigned t){(void)p;(void)n;(void)t;return 0;}
 #endif
@@ -138,6 +139,20 @@ int main(void){
     assert(wake_count==1&&!woke_idle&&!gw_send_idle());
     completed(NULL,0);assert(wake_count==2&&woke_idle&&gw_send_idle());
     gw_io_set_wakeup(NULL,NULL);assert(gw_send(mac,data,sizeof(data),0));completed(NULL,0);assert(wake_count==2);
+    /* A completion that never arrives releases the sender after the bound. */
+    assert(gw_io_take_longest_send_us()==4000&&!gw_io_take_longest_send_us());
+    finish=false;assert(gw_send(mac,data,sizeof(data),0)&&!gw_send_idle());
+    clock_us+=GW_SEND_STALL_US-1;assert(!gw_send_idle()&&!gw_io_send_stalls());
+    clock_us+=1;assert(gw_send_idle()&&gw_io_send_stalls()==1);
+    before=sends;assert(gw_send(mac,data,sizeof(data),0)&&sends==before+1);
+    clock_us+=7000;completed(NULL,0);
+    assert(gw_send_idle()&&gw_io_send_stalls()==1&&gw_io_take_longest_send_us()==7000);
+    assert(gw_measure_sends_begin(clock_us+1000,true));
+    assert(gw_send(mac,upload,sizeof(upload),0));clock_us+=GW_SEND_STALL_US;
+    assert(gw_measure_sends_finish(&stats)&&gw_io_send_stalls()==2);
+    assert(stats.samples==1&&stats.failures==1&&stats.late==1&&stats.maximum_failure_us==GW_SEND_STALL_US);
+    /* A driver rejection is counted and leaves the sender idle. */
+    send_error=1;assert(!gw_send(mac,data,sizeof(data),0)&&gw_send_idle()&&gw_io_send_rejects()==1);
     return 0;
 }
 """

@@ -12,7 +12,12 @@ pub struct Reference {
     rate_hz: u32,
     next_round: u32,
     next_sync: u32,
-    pending: Option<(u32, u64)>,
+    /// Pending exchange: identity, request time in microseconds and in nanoseconds.
+    pending: Option<(u32, u64, u64)>,
+    /// Abandon an unanswered exchange after this long; `u64::MAX` never retries.
+    retry_ns: u64,
+    /// Exchanges abandoned without a response.
+    pub abandoned: u64,
     estimator: Estimator,
     estimate: Estimate,
     last_clock_ns: u64,
@@ -54,6 +59,8 @@ impl Reference {
             next_round: 0,
             next_sync: 8,
             pending: None,
+            retry_ns: u64::MAX,
+            abandoned: 0,
             estimator,
             estimate,
             last_clock_ns: now_ns,
@@ -63,16 +70,39 @@ impl Reference {
             failed: false,
         })
     }
+    /// Abandon an unanswered exchange after `retry_ns` and send a fresh one.
+    ///
+    /// A single lost request or response then costs one retry interval
+    /// instead of leaving the exchange pending until the reference goes stale.
+    /// A late answer to an abandoned exchange no longer matches and is ignored.
+    /// Journals record the policy; replay without it never retries.
+    pub fn with_retry(mut self, retry_ns: u64) -> Result<Self, String> {
+        if retry_ns == 0 || (retry_ns != u64::MAX && retry_ns >= self.timeout_ns) {
+            return Err("invalid clock exchange retry".into());
+        }
+        self.retry_ns = retry_ns;
+        Ok(self)
+    }
+    /// Clock exchange retry interval; `u64::MAX` means never.
+    pub fn retry_ns(&self) -> u64 {
+        self.retry_ns
+    }
     /// Request at most one periodic exchange; callers must immediately send it.
     pub fn request(&mut self, now_ns: u64) -> Result<Option<Vec<u8>>, String> {
         self.check(now_ns)?;
-        if self.pending.is_some() || now_ns - self.last_clock_ns < self.interval_ns {
+        if let Some((_, _, sent_ns)) = self.pending {
+            if now_ns < sent_ns || now_ns - sent_ns < self.retry_ns {
+                return Ok(None);
+            }
+            self.pending = None;
+            self.abandoned = self.abandoned.saturating_add(1);
+        } else if now_ns - self.last_clock_ns < self.interval_ns {
             return Ok(None);
         }
         let id = self.next_sync;
         self.next_sync = self.next_sync.wrapping_add(1);
         let t1 = now_ns / 1000;
-        self.pending = Some((id, t1));
+        self.pending = Some((id, t1, now_ns));
         let mut payload = b"CGHC".to_vec();
         payload.extend_from_slice(&id.to_be_bytes());
         payload.extend_from_slice(&t1.to_be_bytes());
@@ -80,7 +110,7 @@ impl Reference {
     }
     /// Accept only the response correlated with the currently pending exchange.
     pub fn response(&mut self, bytes: &[u8], now_ns: u64) -> Result<bool, String> {
-        let Some((id, t1)) = self.pending else {
+        let Some((id, t1, _)) = self.pending else {
             return Ok(false);
         };
         if bytes.len() != 40
@@ -258,5 +288,32 @@ mod tests {
         assert!(reference.response(&response, 1220000).unwrap());
         assert!(reference.request(1221000).unwrap().is_none());
         assert!(reference.check(12000000).is_err());
+    }
+    fn answer(request: &[u8], boot: u32) -> Vec<u8> {
+        let mut response = request.to_vec();
+        response.extend_from_slice(&1260u64.to_be_bytes());
+        response.extend_from_slice(&1270u64.to_be_bytes());
+        response.extend_from_slice(&boot.to_be_bytes());
+        response.extend_from_slice(&0u32.to_be_bytes());
+        response
+    }
+    #[test]
+    fn a_lost_exchange_is_retried_and_its_late_answer_ignored() {
+        assert!(reference().with_retry(0).is_err());
+        assert!(reference().with_retry(10_000_000).is_err());
+        let mut reference = reference().with_retry(500_000).unwrap();
+        let lost = reference.request(1_110_000).unwrap().unwrap();
+        // Still waiting for the answer within the retry interval.
+        assert!(reference.request(1_500_000).unwrap().is_none());
+        let retry = reference.request(1_610_000).unwrap().unwrap();
+        assert_ne!(lost[4..8], retry[4..8]);
+        assert_eq!(reference.abandoned, 1);
+        // The abandoned exchange's late answer does not match any more.
+        assert!(!reference.response(&answer(&lost, 7), 1_700_000).unwrap());
+        assert!(reference.response(&answer(&retry, 7), 1_710_000).unwrap());
+        // The default never retries, which keeps old journals replayable.
+        let mut legacy = super::tests::reference();
+        legacy.request(1_110_000).unwrap().unwrap();
+        assert!(legacy.request(9_000_000).unwrap().is_none());
     }
 }

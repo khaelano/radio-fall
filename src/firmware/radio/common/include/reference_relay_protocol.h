@@ -10,13 +10,35 @@
 #define RR_HEADER 39
 #define RR_PACKET (RR_HEADER + WL_PAYLOAD + 4)
 #define RR_PAIR_SIZE 48
-#define RR_LIFETIME_US 750000ULL
+/* Ride through link stalls of up to two seconds instead of failing the run:
+ * unacknowledged packets are retransmitted, and the source queue holds the
+ * stream (about 44 KB/s from the transmitter) until the link returns. Both
+ * bounds stay below the transmitter's three-second control lease, which the
+ * host's clock exchanges must still reach. */
+#define RR_LIFETIME_US 2000000ULL
 #define RR_HEARTBEAT_US 100000ULL
-#define RR_PEER_TIMEOUT_US 1000000ULL
-#define RR_QUEUE_BYTES 65536
+#define RR_PEER_TIMEOUT_US 2000000ULL
+/* The companion queues the transmitter's stream; the gateway only queues the
+ * host's small control requests. */
+#if CONFIG_CSI_UART_REFERENCE
+#define RR_QUEUE_BYTES (96 * 1024)
+#else
+#define RR_QUEUE_BYTES (16 * 1024)
+#endif
 #define RR_STATS_TYPE 30
 #define RR_STATS_SIZE 24
 #define RR_USB_RECOVER 31
+/* Companion health, once a second: CRDG, then big-endian u32 fields
+ * (rr_diag_field). Gateways without support forward it to the host as an
+ * unknown relayed frame, which the host journals and ignores. */
+#define RR_DIAG_TYPE 32
+#define RR_DIAG_SIZE 44
+enum rr_diag_field {
+    RR_DIAG_MAX_LOOP_US, RR_DIAG_MAX_SEND_US, RR_DIAG_SEND_STALLS,
+    RR_DIAG_MAC_FAILURES, RR_DIAG_SEND_REJECTS, RR_DIAG_FREE_HEAP,
+    RR_DIAG_MIN_FREE_HEAP, RR_DIAG_MAX_ENCODE_US, RR_DIAG_MAX_SILENCE_US,
+    RR_DIAG_QUEUE_PEAK
+};
 
 static inline const char *rr_fault_name(uint8_t code)
 {

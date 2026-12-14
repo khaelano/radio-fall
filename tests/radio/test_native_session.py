@@ -63,6 +63,13 @@ class FakeGateway:
         self.run = None
         self.streaming = False
         self.silent = False
+        # Relay link faults: a reason makes the gateway report a latched fault
+        # until a CRRC recovery reboots it with a new boot identity.
+        self.relay_fault = None
+        self.boot_id = 99
+        self.recoveries = 0
+        # Clock answers to swallow, as if lost on the relay link.
+        self.drop_clock_answers = 0
         self.sequence = 0
         self.acks, self.commands, self.relay_commands = [], [], []
         self.batches = 0
@@ -88,7 +95,7 @@ class FakeGateway:
             "protocol_version": 3,
             "csi_transport": "espnow_gateway",
             "transport_config_max_version": 7,
-            "boot_id": 99,
+            "boot_id": self.boot_id,
             "ready": True,
             "configured": self.configured,
             "run_id": str(self.run or 0),
@@ -96,8 +103,9 @@ class FakeGateway:
             "relay_recovery_version": 1,
             "relay_transport": "espnow_uart",
             "relay_paired": True,
-            "relay_ready": True,
-            "relay_fault": False,
+            "relay_ready": self.relay_fault is None,
+            "relay_fault": self.relay_fault is not None,
+            "relay_failure_reason": self.relay_fault or "",
             "received": self.batches,
             "forwarded": self.batches,
         }
@@ -160,6 +168,12 @@ class FakeGateway:
             self.send(21, b"ok")
         elif kind == 25:
             self.acks.append(payload)
+        elif kind == 31 and payload == b"CRRC":
+            # Relay recovery restarts the gateway, which clears the fault.
+            self.send(21, b"ok")
+            self.relay_fault, self.configured, self.streaming = None, False, False
+            self.boot_id += 1
+            self.recoveries += 1
         elif kind == 26:
             relayed, body = payload[0], payload[1:]
             if relayed == 5:
@@ -177,7 +191,9 @@ class FakeGateway:
                 self.relay(6, json.dumps(status).encode())
             elif relayed == 20:
                 self.relay_commands.append(body[:4])
-                if body[:4] == b"CGHC":
+                if body[:4] == b"CGHC" and self.drop_clock_answers:
+                    self.drop_clock_answers -= 1
+                elif body[:4] == b"CGHC":
                     stamp = now_us()
                     response = body[:16] + struct.pack(
                         "!QQII", stamp, stamp, TRANSMITTER_BOOT, 0
@@ -384,6 +400,78 @@ def test_lost_gateway_status_restarts_a_fresh_run(tmp_path, pty_gateway):
     resumed = json.loads((journals[-1] / "manifest.json").read_text())["recovery"]
     assert resumed["previous_run_id"] == str(first)
     assert "gateway status timed out" in resumed["reason"]
+
+
+def journal_events(journal, kind):
+    return [
+        event
+        for event in map(json.loads, (journal / "events.jsonl").read_text().splitlines())
+        if event["kind"] == kind
+    ]
+
+
+def test_lost_clock_answers_are_retried_without_ending_the_run(tmp_path, pty_gateway):
+    gateway, path = pty_gateway()
+    native = acquisition(path, tmp_path)
+    native.start()
+    try:
+        wait_for(lambda: native.poll(4096))
+        # Two consecutive answers lost: the old single pending exchange went
+        # stale after 2.5 s and restarted the run.
+        gateway.drop_clock_answers = 2
+        wait_for(lambda: gateway.drop_clock_answers == 0)
+        time.sleep(3.5)
+        health = json.loads(native.health())
+    finally:
+        native.stop(5.0)
+    assert health["restarts"] == 0 and health["runs"] == 1
+    assert health["session"]["clock"]["ready"]
+    (journal,) = (tmp_path / "transport/gateway").iterdir()
+    (initial,) = journal_events(journal, "reference_initial")
+    assert initial["retry_ns"] == 500_000_000
+    assert initial["timeout_ns"] == 4_000_000_000
+    requests = journal_events(journal, "clock_request")
+    gaps = [b["host_monotonic_ns"] - a["host_monotonic_ns"] for a, b in zip(requests, requests[1:])]
+    # Unanswered exchanges are re-sent after the retry interval.
+    assert sum(1 for gap in gaps if 0.45e9 <= gap < 0.9e9) >= 2
+    assert not journal_events(journal, "run_interrupted")
+
+
+def test_relay_fault_ends_the_run_at_once_and_restarts_without_delay(
+    tmp_path, pty_gateway
+):
+    gateway, path = pty_gateway()
+    # A long configured delay shows that the first restart does not wait for it.
+    native = acquisition(
+        path, tmp_path, restart_delay_ms=5000, maximum_restart_delay_ms=10000
+    )
+    native.start()
+    try:
+        wait_for(lambda: native.poll(4096))
+        first = gateway.run
+        gateway.relay_fault = "peer_timeout"
+        health = wait_for(
+            lambda: (
+                (h := json.loads(native.health()))["runs"] >= 2
+                and h["session"].get("state") == "running"
+                and h
+            ),
+            timeout=4.0,
+        )
+        assert gateway.run != first and gateway.recoveries == 1
+        assert health["failure"] is None
+    finally:
+        native.stop(5.0)
+    journals = sorted(
+        (tmp_path / "transport/gateway").iterdir(),
+        key=lambda j: int(json.loads((j / "manifest.json").read_text())["run_id"]),
+    )
+    (interrupted,) = journal_events(journals[0], "run_interrupted")
+    assert interrupted["reason"] == "reference relay fault: peer_timeout"
+    (resumed,) = journal_events(journals[1], "reference_initial")
+    # The relay was recovered and the run reconfigured well inside the
+    # configured five-second restart delay.
+    assert resumed["host_monotonic_ns"] - interrupted["host_monotonic_ns"] < 2e9
 
 
 def test_identity_mismatch_keeps_retrying_at_the_maximum_delay(tmp_path, pty_gateway):

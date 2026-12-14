@@ -97,9 +97,32 @@ receiver-upload PHY. Fault packets preserve the originating endpoint reason.
 The four-packet ARQ window preserves message order, suppresses duplicate command
 execution and retries missing packets. It shares the bounded lossless block
 codec with the earlier BLE implementation. Outstanding packets retain their
-original 750 ms lifetime; retries do not extend it. Each endpoint has a bounded
-64 KiB source queue so retry bursts can be absorbed within the packet deadline. Radio callback queue loss can be retransmitted; admitted
-source loss, expiry and application delivery failure fault the reference.
+original two-second lifetime; retries do not extend it. A peer is timed out
+after two seconds without a valid packet. Both bounds stay below the C5's
+three-second control lease. The companion's source queue is a 96 KiB ring,
+about two seconds of the transmitter's stream, so a link stall is absorbed and
+retransmitted instead of failing the run; the gateway's queue, which holds only
+host requests, is 16 KiB. Producers append whole frames inside a short critical
+section and never wait for the encoder, so the former `queue_lock` fault cannot
+occur. Radio callback queue loss can be retransmitted; admitted source loss,
+expiry and application delivery failure fault the reference.
+
+A send whose ESP-NOW completion never arrives is released after 500 ms
+(`send_stalls`) instead of blocking that board's sender indefinitely; rejected
+submissions are counted as `send_rejects`. Once a second the companion sends a
+`CRDG` diagnostics frame (relay type 32): longest main-loop gap, longest gap
+between its successful sends, stalls, MAC failures, rejects, free and minimum
+free heap, longest encode, longest silence from the gateway and queue peak.
+The gateway adds these, with its own side of the link, to its status as a
+`relay_link` object when the 1,400-byte status has room. Older gateways forward
+`CRDG` to the host as an unknown relayed frame, which is journaled and
+ignored.
+
+The gateway's USB transmit buffer holds 48 KiB, about 170 ms of its
+~290 KiB/s host stream. Relayed reference frames wait up to 250 ms for room
+before the gateway faults the relay with `host_usb_failure`; CSI envelopes keep
+the 20 ms bound and are dropped instead. The host reads the port on a dedicated
+thread, so these bounds cover only short pauses of the laptop itself.
 
 The UART module has bounded receive/transmit rings. It checks capacity before
 submitting a complete frame instead of waiting for a congested transmit ring.
@@ -191,8 +214,9 @@ idle USB telemetry was corrected so an absent setup client cannot fault the next
 run. Two longer trials with a 16 KiB source queue and the incorrectly selected
 external antenna stopped on reference faults; the instrumented trial identified
 companion source-queue overflow. The successful configuration selects the
-confirmed built-in antenna, uses MCS0 reference peers and retains a bounded
-64 KiB queue. Their separate causal effects were not measured.
+confirmed built-in antenna, uses MCS0 reference peers and retained a bounded
+64 KiB queue (since 14 December 2026, 96 KiB on the companion and 16 KiB on the
+gateway). Their separate causal effects were not measured.
 
 Raw journals, derived reports, fault-check results and private pre-flash snapshots
 are retained under `data/experiments/gateway/uart-relay-20261103/`. The passing

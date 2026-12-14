@@ -23,10 +23,12 @@ is never treated as a valid packet. Recovery then:
    is missing, the session reports `waiting_for_gateway` and looks for the node
    every 250 ms; waiting starts no run and creates no journal. One second after
    the node reappears, which leaves time for udev permissions and the gateway
-   boot, the next run starts. Other failures wait three seconds (two in the
-   detector) and back off linearly to at most 30 seconds; a run that accepted
-   data resets the backoff, and unplugging the gateway during the delay ends
-   it. Stopping the application cancels retries.
+   boot, the next run starts. Other failures restart at once; each further
+   consecutive failure adds three seconds (two in the detector), up to 30
+   seconds. A run that accepted data resets the backoff, and unplugging the
+   gateway during the delay ends it. Stopping the application cancels retries.
+   Before configuring, startup waits up to four seconds for the transmitter to
+   report that the previous run's sensing has stopped.
 3. Discovers the configured gateway identity. A gateway still configured for an
    older run receives that run's stop command. After a failure, a faulted relay
    epoch is restarted with USB frame type 31 and payload `CRRC`; firmware without
@@ -49,6 +51,26 @@ is never treated as a valid packet. Recovery then:
 The C5 and companion release a latched UART fault only after their active run
 ends. The C5's three-second control lease still stops sensing if host control
 disappears.
+
+Since 14 December 2026 the session fails fast on relay faults and rides through
+short relay stalls instead:
+
+- A gateway status reporting `relay_fault` ends the run at once with
+  `reference relay fault: <reason>`, and so does a gateway `error` reply to a
+  relayed clock exchange. Previously the run continued blind until the
+  reference evidence went stale 2.5 s later.
+- An unanswered clock exchange is sent again after 500 ms; a late answer to the
+  abandoned request is ignored. Evidence that crosses the relay (clock answers,
+  rounds, receiver status) may be up to 4 s old before the run fails. Gateway
+  status, which arrives over local USB, keeps its 2.5 s bound.
+- The relay link itself tolerates two-second stalls; see
+  [UART transmitter relay](uart-transmitter-relay.md#integrity-and-failure-behavior).
+
+In the 1 December collection, 21 of 24 run restarts were relay faults
+(`peer_timeout`, `peer_queue_lock`, `peer_packet_expired`); each cost about seven
+seconds without CSI. The bounds above remove the queue-lock fault, let the
+relay ride through most stalls, and cut the cost of the remaining faults to the
+restart itself.
 
 Since 30 November 2026 no radio failure stops the session; only an invalid
 configuration, which is checked before the first run, does. Failures that recur

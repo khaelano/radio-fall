@@ -84,6 +84,11 @@ impl ReferenceReplay {
                 number(initial, "timeout_ns")?,
             ),
         )?;
+        // Journals before the exchange retry carry no policy and never retried.
+        let reference = match initial.get("retry_ns") {
+            Some(Value::Null) | None => reference,
+            Some(_) => reference.with_retry(number(initial, "retry_ns")?)?,
+        };
         Ok(Self {
             reference,
             last_ns: now,

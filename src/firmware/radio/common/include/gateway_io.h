@@ -26,7 +26,15 @@ bool gw_peer_set_mcs(const uint8_t *mac,uint8_t mcs);
 QueueHandle_t gw_incoming(void);
 uint32_t gw_io_drops(void);
 uint32_t gw_io_mac_failures(void);
+/* Sends released after their completion callback never arrived. */
+uint32_t gw_io_send_stalls(void);
+/* esp_now_send calls refused before reaching the MAC. */
+uint32_t gw_io_send_rejects(void);
+/* Longest send-to-completion time since the previous call, then reset. */
+uint32_t gw_io_take_longest_send_us(void);
 bool gw_usb_write(uint8_t type,const uint8_t *p,size_t n);
+/* As gw_usb_write, waiting up to wait_ms for the port and its transmit buffer. */
+bool gw_usb_write_wait(uint8_t type,const uint8_t *p,size_t n,uint32_t wait_ms);
 /* USB parser ignores boot text until delimiter; rejects malformed/CRC frames. */
 bool gw_usb_read(uint8_t *type,uint8_t *p,size_t *n);
 #endif

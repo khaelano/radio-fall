@@ -37,7 +37,9 @@ Further choices, made on 12 December within the fixed decisions:
   after the camera stopped) are excluded from the camera evaluation entirely:
   training, validation, testing and the final model. They stay in the CSI
   evaluation, where their data is complete.
-- The live test runs on one machine with an NVIDIA GPU (below).
+- The live test runs on one machine, both detectors on its CPU (below). For
+  that, the camera uses YOLO11n-pose since 14 December; YOLO11x-pose (the
+  13 December results) needs an NVIDIA GPU for live use.
 
 ## Offline CSI evaluation (leave one subject out)
 
@@ -122,9 +124,11 @@ split is drawn, so every other attempt keeps its place. A first run on
 input. `pose_lstm` then called all 10 a fall in the `arifki` round, from the
 absence of a person alone, and they counted as true positives. That run
 selected `pose_lstm` at 6 s; the rerun without the ten attempts
-(`20261212T170457688295Z`) selects `pose_tcn` at 6 s by a narrow margin (mean
-accuracy 0.9117 against 0.9112, precision 0.869 against 0.864; `pose_lstm` at
-2 s has the highest recall, 0.990).
+(`20261212T170457688295Z`, YOLO11x-pose) selected `pose_tcn` at 6 s. The
+current run, `20261214T050949117656Z`, uses YOLO11n-pose. Its selection tied
+four ways on wins; the accuracy tie-break selects `pose_lstm` at 6 s (mean
+accuracy 0.882 against 0.879 for `pose_tcn` at 4 s)
+([results](reports/thesis-loso-2026-12-14.md)).
 
 ## Tuning
 
@@ -167,9 +171,11 @@ against `runs.csv`. Per system, model and window:
 3. Per-scenario errors in the same order (`scenario_errors.csv`).
 4. Selection: among the nine combinations of a system, the highest mean
    accuracy, precision and recall each give one win (all combinations tied at
-   the best value get it). The most wins is selected (`selection.json`). A tie
-   selects nothing: the script prints the tied combinations and exits with
-   status 3.
+   the best value get it). The most wins is selected (`selection.json`). If
+   several share the most wins, the highest mean accuracy among them is
+   selected (decided 14 December, when the camera tied four ways). Only a tie
+   on accuracy as well selects nothing: the script prints the tied
+   combinations and exits with status 3.
 
 Two more scripts explain the results without changing them: threshold and
 window-rule checks, paired errors, and the selection without the tested subject
@@ -216,13 +222,14 @@ commit `artifacts/model.dvc` and `uv run dvc push`.
 ### Live-test machine
 
 The CSI detector, the camera detector and the cue tool must run on the same
-machine: latency and trial markers compare their host clocks. The camera
-detector needs an NVIDIA GPU for YOLO11x-pose; the CSI detector runs on the
-CPU (`--backend cpu`; its WebGPU path was qualified for the laptop's AMD
-GPU). On that machine (Linux):
+machine: latency and trial markers compare their host clocks. Both run on the
+CPU: the camera detector runs YOLO11n-pose (`--pose-device cpu`, the
+default; about 34 ms a frame at 640 px on a Ryzen 7 PRO 4750U), and the CSI
+detector uses `--backend cpu` (its WebGPU path was qualified for the
+laptop's AMD GPU). On that machine (Linux):
 
 1. Clone the repository, install Rust and uv, then
-   `uv sync --extra analysis --extra radio --extra cuda --extra pose --extra detect`
+   `uv sync --extra analysis --extra radio --extra train --extra pose --extra detect`
    (builds the native extension) and `uv run dvc pull artifacts/model.dvc`
    for the published CSI and camera bundles.
 2. Give the user access to the gateway's serial port (the `dialout` group)

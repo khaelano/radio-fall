@@ -7,7 +7,7 @@ detector's ``*_ns`` fields) and the wall clock, recorded to ``video.avi`` with
 the times drawn into the frame, and listed in ``video_frames.csv``, so fall
 onsets can be annotated on the host clock later.
 
-YOLO11x-pose runs on the newest frame not yet processed; the chosen person
+YOLO11n-pose runs on the newest frame not yet processed; the chosen person
 (``analysis.camera.features.choose_person``) gives the frame's raw values.
 Every hop, the window that ended ``--delay-ms`` earlier is resampled and
 normalised exactly as in ``04_camera_pose`` and scored by the exported model
@@ -74,7 +74,7 @@ def parser() -> argparse.ArgumentParser:
         f"{WEIGHTS_DIR})",
     )
     result.add_argument("--output-dir", type=Path, default=OUTPUT_ROOT)
-    result.add_argument("--pose-device", default="cuda", help="cuda, cpu or 0, 1…")
+    result.add_argument("--pose-device", default="cpu", help="cpu, cuda or 0, 1…")
     result.add_argument("--hop-ms", type=int, default=250)
     result.add_argument(
         "--delay-ms",

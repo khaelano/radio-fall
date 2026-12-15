@@ -219,75 +219,73 @@ commit `artifacts/model.dvc` and `uv run dvc push`.
 
 ## Live test
 
+The live test evaluates the CSI system only. The phone camera records the
+session for documentation and for the fall-onset annotation; no camera model
+runs live.
+
 ### Live-test machine
 
-The CSI detector, the camera detector and the cue tool must run on the same
-machine: latency and trial markers compare their host clocks. Both run on the
-CPU: the camera detector runs YOLO11n-pose (`--pose-device cpu`, the
-default; about 34 ms a frame at 640 px on a Ryzen 7 PRO 4750U), and the CSI
-detector uses `--backend cpu` (its WebGPU path was qualified for the
-laptop's AMD GPU). On that machine (Linux):
+The detector, the recording and the trial markers share the host clock, so
+they run in one program on one machine. The CSI detector uses `--backend cpu`
+(its WebGPU path was qualified for the laptop's AMD GPU). On that machine
+(Linux):
 
 1. Clone the repository, install Rust and uv, then
-   `uv sync --extra analysis --extra radio --extra train --extra pose --extra detect`
-   (builds the native extension) and `uv run dvc pull artifacts/model.dvc`
-   for the published CSI and camera bundles.
+   `uv sync --extra analysis --extra radio --extra detect` (builds the native
+   extension) and `uv run dvc pull artifacts/model.dvc` for the published CSI
+   bundle.
 2. Give the user access to the gateway's serial port (the `dialout` group)
    and check the radios with `uv run --no-sync csi-radio check`.
-3. Create the phone camera device and start the feed, for example
-   `sudo modprobe v4l2loopback video_nr=10 card_label=phone exclusive_caps=1`
-   and `scrcpy --v4l2-sink=/dev/video10 --no-video-playback --max-size=1280`
-   (older scrcpy: `--no-display`), with the phone in landscape. Place it so
-   that the whole activity area, mattress included, stays in view.
+3. Create the camera device once after boot:
+   `sudo modprobe v4l2loopback video_nr=10 card_label=phone exclusive_caps=1`.
+   Place the phone in landscape so that the whole activity area, mattress
+   included, stays in view.
 
 Protocol `configs/collection/live_test.json`: 24 cued trials, front direction
 only, 12 falls and 12 non-falls (walk→fall, stand→fall, sit→fall 4 each;
 walk→stand, walk→sit, stand→walk, stand→sit, sit→walk, sit→stand 2 each) in
 equipment order, countdown 3 s, action 8 s, recovery 5 s.
 
-One command opens the live-test console, a window like the collection app's
-with an operator console and a performer screen (full screen on a second
-display). It starts scrcpy and both detectors, runs the trials (Start trial,
-countdown, action, recovery, window check, Accept or Invalid) with the same
-markers as the cue tool, never shows scores, and stops everything in order
-when the window closes (logs in `data/experiments/live-test/<time>/`):
+### Running it
 
 ```sh
 uv run --no-sync python tools/thesis/live_test.py
 ```
 
-It needs the v4l2loopback device (step 3 above, `modprobe` only). Without the
-window, the same steps are:
+The live-test console runs `pcspec_gru-6s` in-process (CPU, threshold 0.5, no
+calibration) and starts scrcpy with the phone camera as source
+(`--video-source=camera --camera-id=2 --camera-fps=30`) unless a scrcpy
+already feeds `/dev/video10`. It shows the camera feed, the raw CSI amplitude
+of the four receivers and the latest window, the fall score over time with
+the action intervals shaded, the current prediction, and the current trial
+with its phase and time left. A performer screen (full screen on a second
+display) shows the cues only. Per trial: Start trial (Space), countdown,
+action, recovery; the trial's windows are then decided and its prediction is
+shown, and the operator accepts it (A) or marks it invalid (X) when the
+movement was not performed as cued. A trial without a usable window is
+invalid at once. Invalid trials are repeated.
 
-1. Start the CSI detector: `uv run --no-sync csi-live --backend cpu --models <id>`.
-   Do not calibrate it and pass no `--calibration`; the threshold stays 0.5.
-2. Start the phone feed (scrcpy into a v4l2loopback device) and the camera
-   detector: `uv run --no-sync python -m fall_detection.apps.camera
-   --device /dev/videoN`. It records `video.avi` with the host times drawn
-   into each frame and `video_frames.csv`.
-3. Run the cue tool: `uv run --no-sync python tools/thesis/cue_trials.py
-   --participant <id>` (it finds the newest runs, or pass `--csi-run` and
-   `--camera-run`).
+Each session writes one folder, `data/experiments/live-test/<time>/`:
+`video.avi` (the host times drawn into each frame), `video_frames.csv`
+(frame index, host monotonic and wall time), `trials.jsonl`, `session.json`
+(names the CSI run directory under `data/experiments/detector/`, which holds
+the predictions, the same markers and the gateway journals) and, when the
+console started it, `scrcpy.log`. A dry run without radios and phone:
+`--replay-capture <detector run> --camera-source <video file>`.
 
-The cue tool writes `trials.jsonl` to both run directories: `trial_started`
-at the action cue, `trial_ended` when the action time ends, then
-`trial_accepted` or `trial_invalid`. Each row holds `host_monotonic_ns`, the
-detectors' clock, and `wall_ns`. After the recovery it checks that each system
-scored at least one window centred in the trial; a trial without one is
-invalid and repeated at once, as is a trial the operator rejects. Scores are
-not shown, so acceptance cannot depend on the outcome.
-
-A window belongs to a trial when its centre lies in `[trial_started,
-trial_ended)` (`--rule overlap` counts any overlap). A trial is a fall when any
-of its windows scores ≥ 0.5. Unknown windows (CSI: a receiver below 70 %
-coverage; camera: frames at fewer than 70 % of the 15 Hz steps) are ignored by
-default; `--unknown non_fall` scores them 0.
+`trials.jsonl` rows: `trial_started` at the action cue, `trial_ended` when the
+action time ends, then `trial_accepted` or `trial_invalid`; each holds
+`host_monotonic_ns`, the detector's clock, and `wall_ns`. A window belongs to
+a trial when its centre lies in `[trial_started, trial_ended)`
+(`--rule overlap` counts any overlap). A trial is a fall when any of its
+windows scores ≥ 0.5. Unknown windows (a receiver below 70 % coverage) are
+ignored by default; `--unknown non_fall` scores them 0.
 
 ### CSI latency and the onset annotation
 
 `T_deteksi` is the host time at which the first window ≥ 0.5 in a fall trial
 was published (`published_ns`), not its end. `T_awal` is annotated from the
-camera recording into a CSV:
+session's `video.avi` into `onsets.csv` in the session folder:
 
 | Column | Meaning |
 | --- | --- |
@@ -319,15 +317,14 @@ batch arrivals.
 uv run --no-sync python tools/thesis/live_analysis.py
 ```
 
-With no options it takes the newest CSI run that holds `trials.jsonl`, the
-camera run with the same markers, and `onsets.csv` from the CSI run directory
-(put the onset annotation there; without it, latency is skipped).
-`--csi-run`, `--camera-run`, `--onsets` and `--no-camera` override this.
-
-Writes `trials.csv` (both systems per trial), `metrics.csv` and confusion
-figures (single values), `latency.csv`/`latency.json` (mean, min and max over
+With no options it analyses the newest session folder, with its `onsets.csv`
+when present (without it, latency is skipped), and writes to
+`<session>/live-analysis/`: `trials.csv`, `metrics.csv` and the confusion
+figure (single values), `latency.csv`/`latency.json` (mean, min and max over
 correctly detected falls with an onset), `network_trials.csv` and
-`network_session.csv` to `<csi run>/live-analysis/`.
+`network_session.csv`. `--session` picks another session; runs made without
+the console are analysed with `--csi-run` (and `--camera-run` for a camera
+detector run).
 
 ## Limits
 

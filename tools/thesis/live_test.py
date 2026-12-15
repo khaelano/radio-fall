@@ -1,36 +1,35 @@
-"""Live-test console: one window runs the whole live test.
+"""Live-test console: the CSI detector, its readings and the trials in one window.
 
-Like the collection app, it has an operator console and a performer screen
-(full screen on a second display). On opening it starts:
+The window runs the CSI fall detector in-process (``pcspec_gru-6s``, CPU,
+threshold 0.5, no calibration) and shows:
 
-1. ``scrcpy``, which feeds the phone camera into the v4l2loopback device;
-2. the CSI detector (``csi-live --headless --backend cpu``, threshold 0.5, no
-   calibration) and the camera detector.
+- the phone camera feed, recorded for documentation and onset annotation;
+- the CSI amplitude stream of the four receivers and the latest window;
+- the fall score over time, the current prediction and each trial's result;
+- the current trial: scenario, instruction, equipment, phase and time left.
 
-When both publish windows, the operator runs the 24 trials of
-``configs/collection/live_test.json``: Start trial → countdown → action →
-recovery → the windows of both systems are checked → Accept or Invalid
-(repeat). Markers go to ``trials.jsonl`` in both run directories, exactly as
-``cue_trials.py`` writes them. Scores are never shown, so accepting a trial
-cannot depend on the outcome; the console shows only whether each detector
-delivers windows and each receiver's coverage.
+A performer screen (full screen on a second display) shows the cues only.
+The operator runs the 24 trials of ``configs/collection/live_test.json``:
+Start trial → countdown → action → recovery → the trial's CSI windows are
+decided → Accept, or Invalid to repeat it. Markers go to ``trials.jsonl`` as
+the cue tool writes them.
 
-Closing the window (or the last accepted trial) stops both detectors with
-SIGINT so they close their files, then scrcpy. Their output goes to
-``data/experiments/live-test/<time>/`` (``csi.log``, ``camera.log``,
-``scrcpy.log``).
+Each session gets one folder, ``data/experiments/live-test/<time>/``:
+``video.avi`` (host times drawn into each frame), ``video_frames.csv``,
+``trials.jsonl``, ``session.json`` (which names the CSI run directory) and
+``scrcpy.log``. After the session, annotate the fall onsets into
+``onsets.csv`` in that folder and run ``tools/thesis/live_analysis.py`` with no
+options.
 
-Before the first run after boot, create the camera device once::
+If scrcpy already feeds the camera device it is used as is; otherwise the
+window starts it with the phone camera as source. Before the first run after
+boot, create the camera device once::
 
     sudo modprobe v4l2loopback video_nr=10 card_label=phone exclusive_caps=1
 
 Run from the repository root::
 
     uv run --no-sync python tools/thesis/live_test.py
-
-Then annotate the onsets into ``onsets.csv`` in the CSI run directory shown
-at the end and run ``tools/thesis/live_analysis.py`` with no options. A
-restart begins a new session from the first trial.
 """
 
 from __future__ import annotations
@@ -39,10 +38,10 @@ import argparse
 import hashlib
 import json
 import os
+import queue
 import signal
 import subprocess
 import sys
-import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -53,11 +52,22 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from cue_trials import PROTOCOL, Markers, check
+import polars as pl
+import pyqtgraph as pg
+from cue_trials import PROTOCOL, Markers, window_seconds
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from fall_detection.analysis.live_test import PREDICTIONS
+from fall_detection.analysis.live_test import (
+    PREDICTIONS,
+    assign_windows,
+    decide_trials,
+    read_predictions,
+)
+from fall_detection.apps.camera.detector import Capture
 from fall_detection.apps.common.qt import qt_application
+from fall_detection.apps.live.app import parser as csi_parser
+from fall_detection.apps.live.detection import build_config, new_backend
+from fall_detection.apps.live.detection_view import DetectionView
 from fall_detection.apps.sessions.console.performer import PerformerWindow
 from fall_detection.apps.sessions.widgets import (
     apply_theme,
@@ -69,133 +79,73 @@ from fall_detection.apps.sessions.widgets import (
 from fall_detection.protocol.loader import load_protocol
 from fall_detection.recording.views import PerformerView, setup_text
 
-DETECTOR_RUNS = ROOT / "data/experiments/detector"
-CAMERA_RUNS = ROOT / "data/experiments/camera"
-LOGS = ROOT / "data/experiments/live-test"
+SESSIONS = ROOT / "data/experiments/live-test"
 CSI_MODEL = "pcspec_gru-6s"
-MINIMUM_COVERAGE = 0.7
-STALE_S = 3.0
-"""A detector whose newest window is older than this counts as stalled."""
-STOP_WAIT_S = 30.0
+THRESHOLD = 0.5
+CHECK_TIMEOUT_S = 15.0
+SCRCPY_STOP_S = 5.0
 TICK_MS = 20
+DETECTION_TICK_MS = 40
+WORDS = {
+    "starting": "STARTING",
+    "fault": "PROBLEM",
+    "ready": "WAIT",
+    "countdown": "GET READY",
+    "action": "GO",
+    "recovery": "HOLD STILL",
+    "checking": "WAIT",
+    "review": "WAIT",
+    "complete": "DONE",
+}
+TONES = {
+    "countdown": "warn",
+    "action": "ok",
+    "recovery": "info",
+    "fault": "error",
+    "complete": "ok",
+}
 
 
-# ----------------------------------------------------------------- processes
+def scrcpy_running(device: str) -> bool:
+    """Whether a scrcpy process already writes to ``device``."""
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / "cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        program = Path(command[0].decode(errors="replace")).name if command else ""
+        if program == "scrcpy" and f"--v4l2-sink={device}".encode() in command:
+            return True
+    return False
 
 
-def runs(folder: Path, pattern: str) -> set[Path]:
-    """Run directories matching ``pattern`` that exist now."""
-    return {path for path in folder.glob(pattern) if path.is_dir()}
+def decide(run: Path, trial: dict) -> dict | None:
+    """Wait for a trial's CSI windows and decide it, as the analysis does.
 
-
-def start(command: list[str], log: Path) -> subprocess.Popen:
-    """Start ``command`` in its own process group, its output going to ``log``."""
-    handle = log.open("w")
-    return subprocess.Popen(
-        command,
-        cwd=ROOT,
-        stdin=subprocess.DEVNULL,
-        stdout=handle,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
+    Returns:
+        The decided trial (``score``, ``predicted``, ``valid``, window
+        counts), or ``None`` when no window covering the trial arrives.
+    """
+    path = run / PREDICTIONS
+    deadline = time.monotonic() + CHECK_TIMEOUT_S
+    while True:
+        if path.is_file():
+            predictions = read_predictions(path, CSI_MODEL)
+            if predictions.height:
+                half = int(window_seconds(CSI_MODEL) / 2 * 1e9)
+                # Windows centred before the trial end have ended by end + half.
+                if predictions["end_ns"].max() >= trial["end_ns"] + half:
+                    break
+        if time.monotonic() > deadline:
+            return None
+        time.sleep(0.25)
+    attempts = pl.DataFrame([trial]).with_columns(
+        pl.col("start_ns", "end_ns").cast(pl.Int64)
     )
-
-
-def stop(process: subprocess.Popen | None) -> None:
-    """Stop ``process`` with SIGINT, escalating to SIGTERM and SIGKILL."""
-    if process is None or process.poll() is not None:
-        return
-    for sig, wait in (
-        (signal.SIGINT, STOP_WAIT_S),
-        (signal.SIGTERM, 5.0),
-        (signal.SIGKILL, 5.0),
-    ):
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            return
-        try:
-            process.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
-
-
-def log_tail(log: Path, lines: int = 12) -> str:
-    """The last lines of a program's log."""
-    if not log.is_file():
-        return ""
-    return "\n".join(log.read_text(errors="replace").splitlines()[-lines:])
-
-
-def last_row(path: Path) -> dict | None:
-    """The newest complete row of a ``predictions.jsonl``."""
-    try:
-        with path.open("rb") as stream:
-            stream.seek(0, os.SEEK_END)
-            size = stream.tell()
-            stream.seek(max(0, size - 8192))
-            tail = stream.read().decode(errors="replace")
-    except OSError:
-        return None
-    for line in reversed(tail.splitlines()):
-        try:
-            return json.loads(line)
-        except json.JSONDecodeError:
-            continue
-    return None
-
-
-class Detector:
-    """One detector process, its run directory and its delivery status."""
-
-    def __init__(self, name: str, folder: Path, pattern: str, log: Path) -> None:
-        self.name = name
-        self.folder = folder
-        self.pattern = pattern
-        self.log = log
-        self.before = runs(folder, pattern)
-        self.process: subprocess.Popen | None = None
-        self.run: Path | None = None
-
-    def launch(self, command: list[str]) -> None:
-        """Start the process; its run directory is the first new one."""
-        self.process = start(command, self.log)
-
-    def poll(self) -> tuple[str, str, list[float]]:
-        """``(level, text, coverage)`` for the status panel; no scores."""
-        if self.process is None:
-            return "off", "not started", []
-        if self.process.poll() is not None:
-            return "error", f"stopped (exit {self.process.returncode})", []
-        if self.run is None:
-            new = sorted(runs(self.folder, self.pattern) - self.before)
-            self.run = new[-1] if new else None
-        row = None if self.run is None else last_row(self.run / PREDICTIONS)
-        if row is None:
-            return "warn", "starting…", []
-        age = time.monotonic_ns() - int(row["published_ns"])
-        coverage = [float(value) for value in row.get("coverage") or []]
-        if age > STALE_S * 1e9:
-            return "error", f"no window for {age / 1e9:.0f} s", coverage
-        if row.get("state") != "score":
-            return "warn", "windows unknown (low coverage)", coverage
-        return "ok", "delivering windows", coverage
-
-    @property
-    def ready(self) -> bool:
-        """The detector runs and has published at least one window."""
-        return (
-            self.poll()[0] in ("ok", "warn")
-            and self.run is not None
-            and (
-                (self.run / PREDICTIONS).is_file()
-                and (self.run / PREDICTIONS).stat().st_size > 0
-            )
-        )
-
-
-# ------------------------------------------------------------------- console
+    windows = assign_windows(predictions, attempts, rule="centre")
+    return decide_trials(windows, attempts, unknown="ignore").row(0, named=True)
 
 
 class LiveTestConsole(QtWidgets.QWidget):
@@ -205,41 +155,54 @@ class LiveTestConsole(QtWidgets.QWidget):
         super().__init__()
         self.args = args
         self.setWindowTitle("Live test")
-        self.resize(1100, 760)
+        self.resize(1500, 950)
         self.protocol = load_protocol(PROTOCOL)
         self.trials = list(self.protocol.trials)
         self.accepted: set[int] = set()
         self.attempts: dict[int, int] = {}
-        self.index = 0  # position in self.trials of the current trial
-        self.phase = "starting"  # starting/ready/countdown/action/recovery/
-        # checking/review/complete/stopping
+        self.results: dict[int, dict] = {}
+        self.index = 0
+        self.phase = "starting"
         self.deadline_ns: int | None = None
         self.started: dict | None = None
         self.ended: dict | None = None
         self.markers: Markers | None = None
         self.checking: Future | None = None
-        self.pool = ThreadPoolExecutor(max_workers=2)
+        self.pool = ThreadPoolExecutor(max_workers=1)
         self.performer = PerformerWindow()
-        self.stopped = threading.Event()
         self.closing = False
+        self.launched: float | None = None
+        self.camera_line = ""
 
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        self.logs = LOGS / stamp
-        self.logs.mkdir(parents=True, exist_ok=True)
-        if not (LOGS / ".gitignore").exists():
-            (LOGS / ".gitignore").write_text("*\n")
+        self.session = SESSIONS / datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        self.session.mkdir(parents=True, exist_ok=True)
+        if not (SESSIONS / ".gitignore").exists():
+            (SESSIONS / ".gitignore").write_text("*\n")
         self.scrcpy: subprocess.Popen | None = None
-        self.csi = Detector(
-            "CSI detector", DETECTOR_RUNS, "native-20*", self.logs / "csi.log"
-        )
-        self.camera = Detector(
-            "Camera detector", CAMERA_RUNS, "camera-20*", self.logs / "camera.log"
-        )
+        self.capture: Capture | None = None
+        self.camera_since = 0.0
+        self.camera_counts: list[tuple[float, int]] = []
+
+        csi_args = ["--backend", "cpu", "--models", CSI_MODEL]
+        csi_args += ["--threshold", str(THRESHOLD)]
+        if args.replay_capture:
+            # A capture lasts seconds; loop it for a whole dry run.
+            csi_args += [
+                "--replay-capture",
+                str(args.replay_capture),
+                "--replay-repeat",
+            ]
+        self.csi_args = csi_parser().parse_args(csi_args)
+        self.csi_run: Path | None = None
+        self.detection = DetectionView(self.csi_args, backend_factory=new_backend)
 
         self.build()
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(TICK_MS)
+        self.detection_timer = QtCore.QTimer(self)
+        self.detection_timer.timeout.connect(self.tick_detection)
+        self.detection_timer.start(DETECTION_TICK_MS)
         self.status_timer = QtCore.QTimer(self)
         self.status_timer.timeout.connect(self.refresh_status)
         self.status_timer.start(500)
@@ -251,42 +214,51 @@ class LiveTestConsole(QtWidgets.QWidget):
         """Lay out the console."""
         layout = QtWidgets.QVBoxLayout(self)
         top = QtWidgets.QHBoxLayout()
-        top.addWidget(label("Live test", size=20, bold=True), 1)
+        top.addWidget(label("Live test", size=20, bold=True))
+        self.clock = label(size=16, bold=True)
+        top.addWidget(self.clock)
+        top.addStretch(1)
         self.elapsed = label(muted=True)
         top.addWidget(self.elapsed)
         button("Performer screen", self.performer.present, top)
-        self.end_button = button("End session", self.close, top)
+        button("End session", self.close, top)
         layout.addLayout(top)
+        self.status_line = label()
+        self.status_line.setTextFormat(QtCore.Qt.RichText)
+        layout.addWidget(self.status_line)
 
-        status, status_layout = panel()
-        status_layout.addWidget(label("Detectors", size=12, bold=True))
-        self.status_labels = {}
-        for key in ("scrcpy", "csi", "camera"):
-            line = label()
-            line.setTextFormat(QtCore.Qt.RichText)
-            status_layout.addWidget(line)
-            self.status_labels[key] = line
-        layout.addWidget(status)
+        columns = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
+        left = QtWidgets.QSplitter(QtCore.Qt.Vertical)
 
-        body = QtWidgets.QHBoxLayout()
+        camera, camera_layout = panel()
+        self.viewfinder = QtWidgets.QLabel("Waiting for the camera…")
+        self.viewfinder.setAlignment(QtCore.Qt.AlignCenter)
+        self.viewfinder.setMinimumSize(320, 180)
+        # Ignored: the label takes the space it gets instead of growing to its
+        # pixmap, which would enlarge the window at every frame.
+        self.viewfinder.setSizePolicy(
+            QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Ignored
+        )
+        self.viewfinder.setStyleSheet("background: black; color: #bbbbbb;")
+        camera_layout.addWidget(self.viewfinder, 1)
+        left.addWidget(camera)
+
         current, current_layout = panel()
-        self.trial_heading = label(size=13, bold=True, muted=True)
-        self.phase_word = label("STARTING", size=40, bold=True)
-        self.remaining = label(size=30, bold=True)
-        self.scenario_title = label(size=16, bold=True)
-        self.instruction = label(size=14)
-        self.setup = label(size=13, bold=True)
+        self.trial_heading = label(size=12, bold=True, muted=True)
+        row = QtWidgets.QHBoxLayout()
+        self.phase_word = label("STARTING", size=34, bold=True)
+        self.remaining = label(size=34, bold=True)
+        self.remaining.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        row.addWidget(self.phase_word, 1)
+        row.addWidget(self.remaining)
+        self.scenario_title = label(size=15, bold=True)
+        self.setup = label(size=12, bold=True)
+        self.instruction = label(size=13)
         self.message = label(size=12)
         self.message.setTextFormat(QtCore.Qt.RichText)
-        for widget in (
-            self.trial_heading,
-            self.phase_word,
-            self.remaining,
-            self.scenario_title,
-            self.setup,
-            self.instruction,
-            self.message,
-        ):
+        current_layout.addWidget(self.trial_heading)
+        current_layout.addLayout(row)
+        for widget in (self.scenario_title, self.setup, self.instruction, self.message):
             current_layout.addWidget(widget)
         current_layout.addStretch()
         buttons = QtWidgets.QHBoxLayout()
@@ -303,28 +275,50 @@ class LiveTestConsole(QtWidgets.QWidget):
             # Space must only start a trial, never press a focused button.
             widget.setFocusPolicy(QtCore.Qt.NoFocus)
         current_layout.addLayout(buttons)
-        body.addWidget(current, 3)
+        left.addWidget(current)
 
         listing, listing_layout = panel()
-        listing_layout.addWidget(label("Trials", size=12, bold=True))
-        self.table = QtWidgets.QTableWidget(len(self.trials), 3)
-        self.table.setHorizontalHeaderLabels(["Scenario", "Attempts", "Status"])
+        self.table = QtWidgets.QTableWidget(len(self.trials), 5)
+        self.table.setHorizontalHeaderLabels(
+            ["Scenario", "Attempts", "Status", "Prediction", "Max score"]
+        )
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.table.setFocusPolicy(QtCore.Qt.NoFocus)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        for row, trial in enumerate(self.trials):
-            self.table.setItem(
-                row,
-                0,
-                QtWidgets.QTableWidgetItem(f"{trial.ordinal}. {trial.scenario.title}"),
-            )
-            self.table.setItem(row, 1, QtWidgets.QTableWidgetItem("0"))
-            self.table.setItem(row, 2, QtWidgets.QTableWidgetItem("waiting"))
+        for row_index, trial in enumerate(self.trials):
+            values = [
+                f"{trial.ordinal}. {trial.scenario.title}",
+                "0",
+                "waiting",
+                "",
+                "",
+            ]
+            for column, value in enumerate(values):
+                self.table.setItem(row_index, column, QtWidgets.QTableWidgetItem(value))
         listing_layout.addWidget(self.table)
-        body.addWidget(listing, 2)
-        layout.addLayout(body, 1)
+        left.addWidget(listing)
+        left.setSizes([420, 300, 230])
+        columns.addWidget(left)
+
+        right = QtWidgets.QWidget()
+        right_layout = QtWidgets.QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        self.prediction = label("CSI: waiting", size=22, bold=True)
+        self.prediction.setAlignment(QtCore.Qt.AlignCenter)
+        right_layout.addWidget(self.prediction)
+        # The calibration controls of csi-live do not belong in the live test.
+        bar = self.detection.widget.layout().itemAt(0).layout()
+        for position in range(bar.count()):
+            widget = bar.itemAt(position).widget()
+            if widget is not None:
+                widget.hide()
+        right_layout.addWidget(self.detection.widget, 1)
+        columns.addWidget(right)
+        columns.setSizes([600, 900])
+        layout.addWidget(columns, 1)
 
         for key, slot in (
             (QtCore.Qt.Key_Space, self.start_trial),
@@ -338,118 +332,155 @@ class LiveTestConsole(QtWidgets.QWidget):
     # ------------------------------------------------------------- startup
 
     def launch(self) -> None:
-        """Start scrcpy and both detectors."""
-        if not Path(self.args.device).exists():
-            self.fatal(
-                f"{self.args.device} does not exist. Create it once after boot:<br>"
-                "<code>sudo modprobe v4l2loopback video_nr=10 card_label=phone "
-                "exclusive_caps=1</code>"
-            )
+        """Start the camera feed and the CSI detector."""
+        if self.args.camera_source is None:
+            device = self.args.device
+            if not Path(device).exists():
+                self.fatal(
+                    f"{device} does not exist. Create it once after boot:<br>"
+                    "<code>sudo modprobe v4l2loopback video_nr=10 "
+                    "card_label=phone exclusive_caps=1</code>"
+                )
+                return
+            if not scrcpy_running(device):
+                self.scrcpy = subprocess.Popen(
+                    [
+                        "scrcpy",
+                        "--video-source=camera",
+                        f"--camera-id={self.args.camera_id}",
+                        f"--camera-fps={self.args.camera_fps}",
+                        "--max-size=1280",
+                        f"--v4l2-sink={device}",
+                        "--no-video-playback",
+                    ],
+                    cwd=ROOT,
+                    stdin=subprocess.DEVNULL,
+                    stdout=(self.session / "scrcpy.log").open("w"),
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+        self.camera_since = time.monotonic()
+        try:
+            config = build_config(self.csi_args)
+            self.csi_run = Path(config["output_dir"])
+            # The detector creates its run directory, but not the folder above.
+            self.csi_run.parent.mkdir(parents=True, exist_ok=True)
+            self.detection.start(config)
+        except (RuntimeError, ValueError, OSError, KeyError) as exc:
+            self.fatal(f"The CSI detector did not start: {exc}")
             return
-        if not self.args.no_scrcpy:
-            self.scrcpy = start(
-                [
-                    "scrcpy",
-                    f"--v4l2-sink={self.args.device}",
-                    "--no-video-playback",
-                    "--max-size=1280",
-                ],
-                self.logs / "scrcpy.log",
+        self.detection.plot.addItem(
+            pg.InfiniteLine(
+                pos=THRESHOLD,
+                angle=0,
+                pen=pg.mkPen((200, 60, 60), style=QtCore.Qt.DashLine),
             )
-            QtCore.QTimer.singleShot(4000, self.launch_detectors)
-        else:
-            self.launch_detectors()
+        )
+        self.launched = time.monotonic()
 
-    def launch_detectors(self) -> None:
-        """Start the detectors once the camera feed runs."""
+    def open_camera(self) -> None:
+        """Open the camera once scrcpy feeds it; retried every status tick."""
+        if self.capture is not None:
+            return
         if self.scrcpy is not None and self.scrcpy.poll() is not None:
             self.fatal(
                 "scrcpy stopped. Is the phone connected with USB debugging on?",
-                self.logs / "scrcpy.log",
+                self.session / "scrcpy.log",
             )
             return
-        self.csi.launch(
-            [
-                sys.executable,
-                "-m",
-                "fall_detection.apps.live",
-                "--headless",
-                "--backend",
-                "cpu",
-                "--models",
-                CSI_MODEL,
-            ]
+        options = SimpleNamespace(
+            device=None if self.args.camera_source else self.args.device,
+            source=self.args.camera_source,
+            width=None,
+            height=None,
+            no_record=False,
         )
-        self.camera.launch(
-            [
-                sys.executable,
-                "-m",
-                "fall_detection.apps.camera",
-                "--device",
-                self.args.device,
-            ]
-        )
-        self.launched = time.monotonic()
+        try:
+            capture = Capture(options, self.session)
+        except RuntimeError:
+            if time.monotonic() - self.camera_since > 30:
+                self.fatal("The camera gives no picture after 30 s.")
+            return
+        capture.start()
+        self.capture = capture
 
     def fatal(self, text: str, log: Path | None = None) -> None:
         """Show a startup failure; the session cannot begin."""
         self.phase = "fault"
-        tail = log_tail(log) if log else ""
+        tail = ""
+        if log is not None and log.is_file():
+            tail = "\n".join(log.read_text(errors="replace").splitlines()[-10:])
         detail = f"<pre>{tail}</pre>" if tail else ""
         self.message.setText(
             f"<b style='color:{status_color(self, 'error')}'>{text}</b>{detail}"
         )
         self.render()
 
+    def csi_ready(self) -> bool:
+        """The CSI detector has published at least one window."""
+        path = None if self.csi_run is None else self.csi_run / PREDICTIONS
+        return path is not None and path.is_file() and path.stat().st_size > 0
+
     def refresh_status(self) -> None:
-        """Update the detector lines; begin the session once both run."""
-
-        def line(name: str, level: str, text: str, coverage: list[float]) -> str:
-            color = status_color(self, level)
-            parts = [f"<b>{name}</b>: <span style='color:{color}'>{text}</span>"]
-            if coverage:
-                cells = []
-                for i, value in enumerate(coverage, 1):
-                    ok = value >= MINIMUM_COVERAGE
-                    tone = status_color(self, "ok" if ok else "error")
-                    tag = f"R{i} " if len(coverage) > 1 else ""
-                    cells.append(f"<span style='color:{tone}'>{tag}{value:.0%}</span>")
-                parts.append("coverage " + "  ".join(cells))
-            return "  ·  ".join(parts)
-
-        if self.scrcpy is None:
-            scrcpy = (
-                ("off", "not used") if self.args.no_scrcpy else ("warn", "starting…")
+        """Camera rate and scrcpy state; begin the session once both run."""
+        if self.phase == "fault":
+            return
+        self.open_camera()
+        parts = []
+        if self.scrcpy is not None:
+            alive = self.scrcpy.poll() is None
+            tone = status_color(self, "ok" if alive else "error")
+            parts.append(
+                f"scrcpy: <span style='color:{tone}'>"
+                f"{'running' if alive else 'stopped'}</span>"
             )
-        elif self.scrcpy.poll() is None:
-            scrcpy = ("ok", "phone camera feed running")
+        if self.capture is not None:
+            now = time.monotonic()
+            self.camera_counts.append((now, self.capture.frames))
+            self.camera_counts = [c for c in self.camera_counts if now - c[0] <= 3]
+            (t0, f0), (t1, f1) = self.camera_counts[0], self.camera_counts[-1]
+            rate = (f1 - f0) / (t1 - t0) if t1 > t0 else 0.0
+            alive = self.capture.is_alive() and (rate > 0 or t1 - t0 < 1)
+            tone = status_color(self, "ok" if alive else "error")
+            parts.append(
+                f"camera: <span style='color:{tone}'>"
+                f"{'recording' if alive else 'no frames'} · {rate:.0f} fps</span>"
+            )
         else:
-            scrcpy = ("error", f"stopped (exit {self.scrcpy.returncode})")
-        self.status_labels["scrcpy"].setText(line("scrcpy", *scrcpy, []))
-        for key, detector in (("csi", self.csi), ("camera", self.camera)):
-            self.status_labels[key].setText(line(detector.name, *detector.poll()))
-
-        if self.phase == "starting" and self.csi.process is not None:
-            for detector in (self.csi, self.camera):
-                if detector.process.poll() is not None:
-                    self.fatal(
-                        f"The {detector.name.lower()} stopped while starting.",
-                        detector.log,
-                    )
-                    return
-            if self.csi.ready and self.camera.ready:
-                self.begin_session()
-            elif time.monotonic() - self.launched > self.args.start_timeout:
-                late = [d for d in (self.csi, self.camera) if not d.ready]
-                self.fatal(
-                    f"The {late[0].name.lower()} published no window within "
-                    f"{self.args.start_timeout:.0f} s.",
-                    late[0].log,
-                )
+            parts.append("camera: waiting…")
+        self.camera_line = " &nbsp;·&nbsp; ".join(parts)
+        if self.phase != "starting" or self.launched is None:
+            return
+        error = json.loads(self.detection.backend.health()).get("error")
+        if error:
+            self.fatal(f"The CSI detector stopped: {error}")
+            return
+        if self.capture is not None and self.csi_ready():
+            self.begin_session()
+        elif time.monotonic() - self.launched > self.args.start_timeout:
+            self.fatal(
+                f"The CSI detector published no window within "
+                f"{self.args.start_timeout:.0f} s. Check the gateway and the "
+                "receivers."
+            )
 
     def begin_session(self) -> None:
-        """Write the session marker and wait for the first trial."""
-        self.markers = Markers([self.csi.run, self.camera.run])
+        """Write the session description and markers; wait for trial 1."""
+        self.markers = Markers([self.csi_run, self.session])
+        (self.session / "session.json").write_text(
+            json.dumps(
+                {
+                    "csi_run": os.path.relpath(self.csi_run, ROOT),
+                    "csi_model": CSI_MODEL,
+                    "threshold": THRESHOLD,
+                    "participant": self.args.participant,
+                    "protocol_id": self.protocol.protocol_id,
+                    "camera": str(self.args.camera_source or self.args.device),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
         self.markers.write(
             "session_started",
             protocol_id=self.protocol.protocol_id,
@@ -457,10 +488,12 @@ class LiveTestConsole(QtWidgets.QWidget):
             participant=self.args.participant,
             unknown="ignore",
             rule="centre",
-            systems={"csi": str(self.csi.run), "camera": str(self.camera.run)},
+            systems={"csi": str(self.csi_run)},
         )
         self.phase = "ready"
-        self.message.setText("Both detectors run. Press <b>Start trial</b>.")
+        self.message.setText(
+            "The detector and the camera run. Press <b>Start trial</b>."
+        )
         self.render()
 
     # ------------------------------------------------------------- trials
@@ -470,11 +503,15 @@ class LiveTestConsole(QtWidgets.QWidget):
         """The current protocol trial."""
         return self.trials[self.index]
 
+    def attempt(self) -> int:
+        """The current attempt number of the current trial."""
+        return self.attempts.get(self.trial.ordinal, 0)
+
     def start_trial(self) -> None:
         """Begin the countdown of the current trial."""
         if self.phase != "ready":
             return
-        self.attempts[self.trial.ordinal] = self.attempts.get(self.trial.ordinal, 0) + 1
+        self.attempts[self.trial.ordinal] = self.attempt() + 1
         self.message.setText("")
         self.enter("countdown", self.trial.scenario.countdown_seconds)
 
@@ -487,9 +524,9 @@ class LiveTestConsole(QtWidgets.QWidget):
         self.render()
 
     def tick(self) -> None:
-        """Advance timed phases and finish background checks."""
+        """Advance timed phases, show the camera and finish checks."""
         now = time.monotonic_ns()
-        scenario = self.trial.scenario if self.index < len(self.trials) else None
+        scenario = self.trial.scenario
         if self.deadline_ns is not None and now >= self.deadline_ns:
             if self.phase == "countdown":
                 expected = (
@@ -498,7 +535,7 @@ class LiveTestConsole(QtWidgets.QWidget):
                 self.started = self.markers.write(
                     "trial_started",
                     trial=self.trial.ordinal,
-                    attempt=self.attempts[self.trial.ordinal],
+                    attempt=self.attempt(),
                     scenario_id=scenario.id,
                     activity_label=scenario.activity_label,
                     expected=expected,
@@ -506,57 +543,83 @@ class LiveTestConsole(QtWidgets.QWidget):
                 self.enter("action", scenario.action_seconds)
             elif self.phase == "action":
                 self.ended = self.markers.write(
-                    "trial_ended",
-                    trial=self.trial.ordinal,
-                    attempt=self.attempts[self.trial.ordinal],
+                    "trial_ended", trial=self.trial.ordinal, attempt=self.attempt()
                 )
+                self.mark_region()
                 self.enter("recovery", scenario.recovery_seconds)
             elif self.phase == "recovery":
                 self.enter("checking")
                 self.start_check()
-        if (
-            self.phase == "checking"
-            and self.checking is not None
-            and self.checking.done()
-        ):
+        checked = self.checking is not None and self.checking.done()
+        if self.phase == "checking" and checked:
             self.finish_check()
+        self.show_frame()
         self.update_clock()
 
+    def tick_detection(self) -> None:
+        """Poll the CSI detector and show its newest prediction."""
+        if not self.detection.running:
+            return
+        try:
+            status = self.detection.tick()
+        except (RuntimeError, ValueError, OSError, KeyError) as exc:
+            status = str(exc)
+        self.status_line.setText(f"CSI: {status} &nbsp;·&nbsp; {self.camera_line}")
+        row = self.detection._latest.get(CSI_MODEL)
+        if row is None:
+            return
+        age = time.monotonic_ns() - int(row.get("end_ns") or 0)
+        score = row.get("score")
+        if score is None or age > self.detection.maximum_age_ns:
+            text, tone = "CSI: unknown (low coverage)", "off"
+        elif score >= THRESHOLD:
+            text, tone = f"CSI: FALL  ·  score {score:.2f}", "error"
+        else:
+            text, tone = f"CSI: no fall  ·  score {score:.2f}", "ok"
+        self.prediction.setText(text)
+        self.prediction.setStyleSheet(f"color: {status_color(self, tone)}")
+
+    def mark_region(self) -> None:
+        """Shade the finished action interval on the score plot."""
+        origin = self.detection._origin_ns
+        if origin is None:
+            return
+        start = (self.started["host_monotonic_ns"] - origin) / 1e9
+        end = (self.ended["host_monotonic_ns"] - origin) / 1e9
+        fall = self.trial.scenario.activity_label.endswith("_fall")
+        colour = (220, 60, 60, 45) if fall else (60, 120, 220, 45)
+        region = pg.LinearRegionItem(
+            values=(start, end), movable=False, brush=pg.mkBrush(colour)
+        )
+        region.setZValue(-10)
+        self.detection.plot.addItem(region)
+
     def start_check(self) -> None:
-        """Check both systems' windows of the trial in the background."""
+        """Decide the trial from its CSI windows in the background."""
         window = {
             "trial": self.trial.ordinal,
-            "attempt": self.attempts[self.trial.ordinal],
+            "attempt": self.attempt(),
             "start_ns": self.started["host_monotonic_ns"],
             "end_ns": self.ended["host_monotonic_ns"],
             "status": "open",
             "target": int(self.trial.scenario.activity_label.endswith("_fall")),
         }
-        options = SimpleNamespace(timeout=15.0, rule="centre", unknown="ignore")
-
-        def run() -> list[tuple[str, bool, str]]:
-            results = []
-            for name, detector, model in (
-                ("CSI", self.csi, CSI_MODEL),
-                ("camera", self.camera, None),
-            ):
-                ok, text = check(detector.run, model, window, options)
-                results.append((name, ok, text))
-            return results
-
-        self.checking = self.pool.submit(run)
+        self.checking = self.pool.submit(decide, self.csi_run, window)
 
     def finish_check(self) -> None:
-        """Invalidate a trial without usable windows, else ask the operator."""
-        results = self.checking.result()
+        """Show the trial's prediction; a trial without usable windows repeats."""
+        decided = self.checking.result()
         self.checking = None
-        problems = [f"no usable {name} window" for name, ok, _ in results if not ok]
-        if problems:
-            reason = "; ".join(problems)
+        if decided is None or not decided["valid"]:
+            reason = (
+                "no CSI window arrived"
+                if decided is None
+                else "no usable CSI window (coverage below 70 %)"
+            )
             self.markers.write(
                 "trial_invalid",
                 trial=self.trial.ordinal,
-                attempt=self.attempts[self.trial.ordinal],
+                attempt=self.attempt(),
                 reason=reason,
             )
             self.message.setText(
@@ -565,9 +628,17 @@ class LiveTestConsole(QtWidgets.QWidget):
             )
             self.enter("ready")
             return
+        self.results[self.trial.ordinal] = decided
+        predicted = "FALL" if decided["predicted"] else "NO FALL"
+        expected = "FALL" if decided["target"] else "NO FALL"
+        correct = decided["predicted"] == decided["target"]
+        tone = status_color(self, "ok" if correct else "error")
         self.message.setText(
-            "Windows received from both systems. Was the movement performed as "
-            "cued? <b>Accept</b> or <b>Invalid, repeat</b>."
+            f"Prediction: <b style='color:{tone}'>{predicted}</b> "
+            f"(max score {decided['score']:.2f}) · expected {expected} · "
+            f"{decided['usable_windows']} windows.<br>"
+            "Was the movement performed as cued? <b>Accept</b> or "
+            "<b>Invalid, repeat</b>."
         )
         self.enter("review")
 
@@ -576,9 +647,7 @@ class LiveTestConsole(QtWidgets.QWidget):
         if self.phase != "review":
             return
         self.markers.write(
-            "trial_accepted",
-            trial=self.trial.ordinal,
-            attempt=self.attempts[self.trial.ordinal],
+            "trial_accepted", trial=self.trial.ordinal, attempt=self.attempt()
         )
         self.accepted.add(self.trial.ordinal)
         self.message.setText("")
@@ -588,9 +657,7 @@ class LiveTestConsole(QtWidgets.QWidget):
         else:
             self.markers.write("session_ended")
             self.enter("complete")
-            self.message.setText(
-                "All trials accepted. Press <b>End session</b> to stop the detectors."
-            )
+            self.message.setText("All trials accepted. Press <b>End session</b>.")
 
     def invalid_trial(self) -> None:
         """Mark the attempt invalid; the same trial is repeated."""
@@ -599,46 +666,46 @@ class LiveTestConsole(QtWidgets.QWidget):
         self.markers.write(
             "trial_invalid",
             trial=self.trial.ordinal,
-            attempt=self.attempts[self.trial.ordinal],
+            attempt=self.attempt(),
             reason="operator",
         )
+        self.results.pop(self.trial.ordinal, None)
         self.message.setText("Marked invalid. Repeat the trial.")
         self.enter("ready")
 
     # ------------------------------------------------------------- display
 
+    def show_frame(self) -> None:
+        """Show the newest camera frame in the viewfinder."""
+        if self.capture is None:
+            return
+        try:
+            _, _, image = self.capture.latest.get_nowait()
+        except queue.Empty:
+            return
+        height, width = image.shape[:2]
+        picture = QtGui.QImage(
+            image.data, width, height, image.strides[0], QtGui.QImage.Format_BGR888
+        )
+        self.viewfinder.setPixmap(
+            QtGui.QPixmap.fromImage(picture).scaled(
+                self.viewfinder.size(),
+                QtCore.Qt.KeepAspectRatio,
+                QtCore.Qt.FastTransformation,
+            )
+        )
+
     def render(self) -> None:
         """Show the current trial and phase on both screens."""
         done = self.phase == "complete"
         trial = None if done or self.phase in ("starting", "fault") else self.trial
-        words = {
-            "starting": "STARTING",
-            "fault": "PROBLEM",
-            "ready": "WAIT",
-            "countdown": "GET READY",
-            "action": "GO",
-            "recovery": "HOLD STILL",
-            "checking": "WAIT",
-            "review": "WAIT",
-            "complete": "DONE",
-            "stopping": "STOPPING",
-        }
-        tones = {
-            "countdown": "warn",
-            "action": "ok",
-            "recovery": "info",
-            "fault": "error",
-            "complete": "ok",
-        }
-        word = words.get(self.phase, "WAIT")
+        word = WORDS.get(self.phase, "WAIT")
         self.phase_word.setText(word)
         self.phase_word.setStyleSheet(
-            f"color: {status_color(self, tones.get(self.phase, 'off'))}"
+            f"color: {status_color(self, TONES.get(self.phase, 'off'))}"
         )
         if trial is not None:
-            attempt = self.attempts.get(trial.ordinal, 0)
-            if self.phase == "ready":
-                attempt += 1
+            attempt = self.attempt() + (1 if self.phase == "ready" else 0)
             self.trial_heading.setText(
                 f"Trial {trial.ordinal} of {len(self.trials)} · attempt {attempt} · "
                 f"{len(self.accepted)} accepted"
@@ -656,18 +723,31 @@ class LiveTestConsole(QtWidgets.QWidget):
         self.accept_button.setEnabled(self.phase == "review")
         self.invalid_button.setEnabled(self.phase == "review")
         for row, item in enumerate(self.trials):
-            attempts = self.attempts.get(item.ordinal, 0)
             if item.ordinal in self.accepted:
                 status = "accepted"
             elif row == self.index and self.phase not in ("starting", "fault"):
                 status = "current"
             else:
                 status = "waiting"
-            self.table.item(row, 1).setText(str(attempts))
-            self.table.item(row, 2).setText(status)
+            result = self.results.get(item.ordinal)
+            prediction = ""
+            if result is not None:
+                prediction = "FALL" if result["predicted"] else "no fall"
+            values = {
+                1: str(self.attempts.get(item.ordinal, 0)),
+                2: status,
+                3: prediction,
+                4: "" if result is None else f"{result['score']:.2f}",
+            }
+            for column, value in values.items():
+                self.table.item(row, column).setText(value)
+            if result is not None:
+                correct = result["predicted"] == result["target"]
+                colour = QtGui.QColor(status_color(self, "ok" if correct else "error"))
+                self.table.item(row, 3).setForeground(colour)
         self.performer.render(
             PerformerView(
-                phase=self.phase if self.phase in tones else "waiting",
+                phase=self.phase if self.phase in TONES else "waiting",
                 word=word,
                 title=trial.scenario.title if trial else "",
                 instruction=trial.scenario.instruction if trial else "",
@@ -678,31 +758,28 @@ class LiveTestConsole(QtWidgets.QWidget):
         self.update_clock()
 
     def update_clock(self) -> None:
-        """Remaining phase time and session time."""
+        """Wall-clock time, time left in the phase and session time."""
+        self.clock.setText(datetime.now().strftime("%H:%M:%S"))
         if self.deadline_ns is not None:
             left = max(0.0, (self.deadline_ns - time.monotonic_ns()) / 1e9)
-            self.remaining.setText(f"{left:.0f} s" if left >= 0.5 else "0 s")
-            self.remaining.setVisible(True)
+            self.remaining.setText(f"{left:.1f} s")
         else:
-            self.remaining.setVisible(False)
+            self.remaining.setText("")
         minutes, seconds = divmod(int(time.monotonic() - self.began), 60)
-        self.elapsed.setText(f"{minutes}:{seconds:02d}")
+        self.elapsed.setText(f"session {minutes}:{seconds:02d}")
 
     # ------------------------------------------------------------- closing
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
-        """Confirm, then stop the detectors in order before closing."""
-        if self.stopped.is_set():
-            self.performer.close()
-            event.accept()
-            return
-        event.ignore()
+        """Confirm, stop the detector, the recording and scrcpy, then close."""
         if self.closing:
+            event.accept()
             return
         if self.phase in ("countdown", "action", "recovery", "checking"):
             QtWidgets.QMessageBox.information(
                 self, "Live test", "Wait until the current trial has finished."
             )
+            event.ignore()
             return
         if self.phase not in ("complete", "fault", "starting"):
             answer = QtWidgets.QMessageBox.question(
@@ -713,51 +790,42 @@ class LiveTestConsole(QtWidgets.QWidget):
                 "from the first trial.",
             )
             if answer != QtWidgets.QMessageBox.Yes:
+                event.ignore()
                 return
-            if self.markers is not None:
-                self.markers.write("session_paused", trial=self.trial.ordinal)
+            self.markers.write("session_paused", trial=self.trial.ordinal)
         self.closing = True
-        self.timer.stop()
-        self.enter("stopping")
-        self.message.setText("Stopping the detectors, please wait…")
-
-        def shut_down() -> None:
-            stop(self.camera.process)
-            stop(self.csi.process)
-            stop(self.scrcpy)
-            self.stopped.set()
-
-        threading.Thread(target=shut_down, daemon=True).start()
-        self.close_timer = QtCore.QTimer(self)
-        self.close_timer.timeout.connect(self.close_when_stopped)
-        self.close_timer.start(200)
-
-    def close_when_stopped(self) -> None:
-        """Close once every process has stopped; report the session folders."""
-        if not self.stopped.is_set():
-            return
-        self.close_timer.stop()
+        for timer in (self.timer, self.detection_timer, self.status_timer):
+            timer.stop()
+        self.message.setText("Stopping, please wait…")
+        QtWidgets.QApplication.processEvents()
+        if self.capture is not None:
+            self.capture.stopping.set()
+            self.capture.join(timeout=5)
+        self.detection.stop()
+        if self.scrcpy is not None and self.scrcpy.poll() is None:
+            os.killpg(self.scrcpy.pid, signal.SIGINT)
+            try:
+                self.scrcpy.wait(timeout=SCRCPY_STOP_S)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.scrcpy.pid, signal.SIGKILL)
         self.pool.shutdown(wait=False)
-        if self.markers is not None:
-            print(
-                "Session saved:",
-                f"  CSI:    {self.csi.run.relative_to(ROOT)}",
-                f"  Camera: {self.camera.run.relative_to(ROOT)}",
-                "",
-                "Next: put onsets.csv in the CSI folder above, then run",
-                "  uv run --no-sync python tools/thesis/live_analysis.py",
-                sep="\n",
-                flush=True,
-            )
+        self.performer.close()
+        folder = os.path.relpath(self.session, ROOT)
+        print(
+            f"Session folder: {folder}",
+            "Next: put onsets.csv in it, then run",
+            "  uv run --no-sync python tools/thesis/live_analysis.py",
+            sep="\n",
+            flush=True,
+        )
+        if self.markers is not None and not self.args.quiet:
             QtWidgets.QMessageBox.information(
                 self,
                 "Session saved",
-                f"CSI: {self.csi.run.relative_to(ROOT)}\n"
-                f"Camera: {self.camera.run.relative_to(ROOT)}\n\n"
-                "Next: put onsets.csv in the CSI folder, then run "
-                "tools/thesis/live_analysis.py.",
+                f"Session folder:\n{folder}\n\nNext: put onsets.csv in it, then "
+                "run tools/thesis/live_analysis.py.",
             )
-        self.close()
+        event.accept()
 
 
 def main() -> int:
@@ -766,17 +834,24 @@ def main() -> int:
     parser.add_argument("--participant", default="S5", help="default: S5")
     parser.add_argument("--device", default="/dev/video10", help="camera device")
     parser.add_argument(
-        "--no-scrcpy",
-        action="store_true",
-        help="the camera device is already fed (scrcpy started by hand)",
+        "--camera-id", default="2", help="phone camera for scrcpy (default: 2)"
     )
+    parser.add_argument("--camera-fps", default="30", help="default: 30")
     parser.add_argument(
         "--start-timeout",
         type=float,
         default=180.0,
-        help="seconds each detector may take to publish its first window",
+        help="seconds the CSI detector may take to publish its first window",
     )
     parser.add_argument("--dark", action="store_true", help="dark theme")
+    test = parser.add_argument_group("dry run without the radios and the phone")
+    test.add_argument(
+        "--replay-capture", type=Path, help="replay a recorded native capture"
+    )
+    test.add_argument(
+        "--camera-source", type=Path, help="a video file instead of the camera"
+    )
+    parser.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     app = qt_application("live test")
     apply_theme(app, args.dark)

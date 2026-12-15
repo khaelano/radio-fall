@@ -308,22 +308,25 @@ def read_onsets(
     """Fall onsets (T_awal) annotated from the camera recording.
 
     The CSV has ``trial`` and ``attempt`` and exactly one of
-    ``onset_frame`` (index in ``video_frames.csv``), ``onset_video_seconds``
-    (position in the recording, converted with the recorded frame rate) or
+    ``onset_frame`` (index in ``video_frames.csv``, drawn into each frame),
+    ``onset_video_seconds`` (position in the recording, converted with the
+    recorded frame rate; only for a recording in one file) or
     ``onset_wall_ns`` per row; ``annotator`` and ``note`` are optional.
 
     Args:
         path: Annotation CSV.
         frames: The camera run's ``video_frames.csv`` (``frame``,
-            ``host_monotonic_ns``), required for frame or seconds columns.
+            ``host_monotonic_ns`` and, since the camera reconnects, ``file``),
+            required for frame or seconds columns.
         offset_ns: Wall minus monotonic time (:func:`clock_offset_ns`).
 
     Returns:
         ``trial``, ``attempt`` and ``onset_ns`` on the monotonic clock.
 
     Raises:
-        ValueError: A row has no or several onset columns, or a frame is
-            outside the recording.
+        ValueError: A row has no or several onset columns, a frame is
+            outside the recording, or seconds are given for a recording split
+            over several files by a camera reconnect.
     """
     with path.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
@@ -346,6 +349,15 @@ def read_onsets(
         else:
             if frames is None or fps is None:
                 raise ValueError("Frame-based onsets need video_frames.csv")
+            if (
+                given[0] == "onset_video_seconds"
+                and "file" in frames.columns
+                and frames["file"].n_unique() > 1
+            ):
+                raise ValueError(
+                    f"{path}:{number}: the recording is split over several "
+                    "files; give onset_frame (drawn into each frame) instead"
+                )
             frame = (
                 int(value) if given[0] == "onset_frame" else round(float(value) * fps)
             )

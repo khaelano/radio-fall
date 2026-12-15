@@ -15,9 +15,11 @@ decided → Accept, or Invalid to repeat it. Markers go to ``trials.jsonl`` as
 the cue tool writes them.
 
 Each session gets one folder, ``data/experiments/live-test/<time>/``:
-``video.avi`` (host times drawn into each frame), ``video_frames.csv``,
-``trials.jsonl``, ``session.json`` (which names the CSI run directory) and
-``scrcpy.log``. After the session, annotate the fall onsets into
+``video.avi`` (frame index and host times drawn into each frame),
+``video_frames.csv``, ``trials.jsonl``, ``session.json`` (which names the CSI
+run directory) and ``scrcpy.log``. A camera that stalls or stops is reopened
+into ``video-2.avi``, … with the frame index continuing in the same
+``video_frames.csv``, so the video stays on the CSI clock. After the session, annotate the fall onsets into
 ``onsets.csv`` in that folder and run ``tools/thesis/live_analysis.py`` with no
 options.
 
@@ -84,6 +86,10 @@ CSI_MODEL = "pcspec_gru-6s"
 THRESHOLD = 0.5
 CHECK_TIMEOUT_S = 15.0
 SCRCPY_STOP_S = 5.0
+# A camera that gives no frame this long is closed and opened again.
+CAMERA_STALL_S = 3.0
+CAMERA_FIRST_FRAME_S = 10.0
+SCRCPY_RETRY_S = 5.0
 TICK_MS = 20
 DETECTION_TICK_MS = 40
 WORDS = {
@@ -182,6 +188,13 @@ class LiveTestConsole(QtWidgets.QWidget):
         self.capture: Capture | None = None
         self.camera_since = 0.0
         self.camera_counts: list[tuple[float, int]] = []
+        # Recovery: the next free frame index, the video files with frames,
+        # and the camera gaps as [last frame ns, first frame ns or None].
+        self.next_frame = 0
+        self.video_files = 0
+        self.camera_gaps: list[list[int | None]] = []
+        self.scrcpy_tried = 0.0
+        self.camera_opened_ns = 0
 
         csi_args = ["--backend", "cpu", "--models", CSI_MODEL]
         csi_args += ["--threshold", str(THRESHOLD)]
@@ -345,22 +358,7 @@ class LiveTestConsole(QtWidgets.QWidget):
                 )
                 return
             if not scrcpy_running(device):
-                self.scrcpy = subprocess.Popen(
-                    [
-                        "scrcpy",
-                        "--video-source=camera",
-                        f"--camera-id={self.args.camera_id}",
-                        f"--camera-fps={self.args.camera_fps}",
-                        "--max-size=1280",
-                        f"--v4l2-sink={device}",
-                        "--no-video-playback",
-                    ],
-                    cwd=ROOT,
-                    stdin=subprocess.DEVNULL,
-                    stdout=(self.session / "scrcpy.log").open("w"),
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
+                self.start_scrcpy()
         self.camera_since = time.monotonic()
         try:
             config = build_config(self.csi_args)
@@ -380,16 +378,78 @@ class LiveTestConsole(QtWidgets.QWidget):
         )
         self.launched = time.monotonic()
 
-    def open_camera(self) -> None:
-        """Open the camera once scrcpy feeds it; retried every status tick."""
-        if self.capture is not None:
-            return
-        if self.scrcpy is not None and self.scrcpy.poll() is not None:
-            self.fatal(
-                "scrcpy stopped. Is the phone connected with USB debugging on?",
-                self.session / "scrcpy.log",
+    def start_scrcpy(self) -> None:
+        """Start scrcpy feeding the phone camera into the camera device."""
+        self.scrcpy_tried = time.monotonic()
+        with (self.session / "scrcpy.log").open("a") as log:
+            self.scrcpy = subprocess.Popen(
+                [
+                    "scrcpy",
+                    "--video-source=camera",
+                    f"--camera-id={self.args.camera_id}",
+                    f"--camera-fps={self.args.camera_fps}",
+                    "--max-size=1280",
+                    f"--v4l2-sink={self.args.device}",
+                    "--no-video-playback",
+                ],
+                cwd=ROOT,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
-            return
+
+    def watch_camera(self) -> None:
+        """Open the camera, and open it again after it stops or stalls.
+
+        Runs every status tick. Before the first picture a stopped scrcpy or
+        a camera without a picture for 30 s is fatal. Afterwards a lost
+        camera is closed, scrcpy is restarted when it no longer runs, and the
+        camera is reopened into the next ``video-<n>.avi``. Frame indices
+        continue in the one ``video_frames.csv`` and every frame keeps its
+        host monotonic time, so the recording stays aligned with the CSI
+        windows; the gap is logged as ``camera_lost`` / ``camera_resumed``.
+        """
+        capture = self.capture
+        if capture is not None:
+            if self.camera_lost() and capture.first_ns is not None:
+                self.camera_gaps[-1][1] = capture.first_ns
+                self.mark("camera_resumed", video=capture.video_name)
+            if capture.last_ns is None:
+                last_ns, limit = self.camera_opened_ns, CAMERA_FIRST_FRAME_S
+            else:
+                last_ns, limit = capture.last_ns, CAMERA_STALL_S
+            stalled = time.monotonic_ns() - last_ns > limit * 1e9
+            if capture.is_alive() and not stalled:
+                return
+            capture.stopping.set()
+            if capture.is_alive():
+                return  # a blocked read returns within the device timeout
+            if capture.frames:
+                self.camera_gaps.append([capture.last_ns, None])
+                reason = "stalled" if stalled else "stopped"
+                if capture.error is not None:
+                    reason = f"{reason}: {capture.error}"
+                self.mark("camera_lost", reason=reason, video=capture.video_name)
+            self.next_frame = capture.first_frame + capture.frames
+            self.video_files += capture.frames > 0
+            self.capture = None
+        recovering = self.next_frame > 0
+        if self.args.camera_source is None:
+            stopped = self.scrcpy is not None and self.scrcpy.poll() is not None
+            if stopped and not recovering:
+                self.fatal(
+                    "scrcpy stopped. Is the phone connected with USB debugging on?",
+                    self.session / "scrcpy.log",
+                )
+                return
+            if (
+                recovering
+                and (stopped or self.scrcpy is None)
+                and time.monotonic() - self.scrcpy_tried >= SCRCPY_RETRY_S
+                and not scrcpy_running(self.args.device)
+            ):
+                self.start_scrcpy()
         options = SimpleNamespace(
             device=None if self.args.camera_source else self.args.device,
             source=self.args.camera_source,
@@ -397,14 +457,35 @@ class LiveTestConsole(QtWidgets.QWidget):
             height=None,
             no_record=False,
         )
+        number = self.video_files + 1
+        name = "video.avi" if number == 1 else f"video-{number}.avi"
         try:
-            capture = Capture(options, self.session)
+            capture = Capture(
+                options, self.session, video_name=name, first_frame=self.next_frame
+            )
         except RuntimeError:
-            if time.monotonic() - self.camera_since > 30:
+            if not recovering and time.monotonic() - self.camera_since > 30:
                 self.fatal("The camera gives no picture after 30 s.")
             return
         capture.start()
         self.capture = capture
+        self.camera_opened_ns = time.monotonic_ns()
+
+    def camera_lost(self) -> bool:
+        """Whether the newest camera gap is still open."""
+        return bool(self.camera_gaps) and self.camera_gaps[-1][1] is None
+
+    def mark(self, event: str, **fields) -> None:
+        """Write a marker once the session has begun."""
+        if self.markers is not None:
+            self.markers.write(event, **fields)
+
+    def camera_gap(self, start_ns: int, end_ns: int) -> bool:
+        """Whether the camera recorded nothing for part of an interval."""
+        return any(
+            lost < end_ns and (resumed is None or resumed > start_ns)
+            for lost, resumed in self.camera_gaps
+        )
 
     def fatal(self, text: str, log: Path | None = None) -> None:
         """Show a startup failure; the session cannot begin."""
@@ -427,7 +508,9 @@ class LiveTestConsole(QtWidgets.QWidget):
         """Camera rate and scrcpy state; begin the session once both run."""
         if self.phase == "fault":
             return
-        self.open_camera()
+        self.watch_camera()
+        if self.phase == "fault":
+            return
         parts = []
         if self.scrcpy is not None:
             alive = self.scrcpy.poll() is None
@@ -448,8 +531,14 @@ class LiveTestConsole(QtWidgets.QWidget):
                 f"camera: <span style='color:{tone}'>"
                 f"{'recording' if alive else 'no frames'} · {rate:.0f} fps</span>"
             )
+        elif self.camera_gaps:
+            tone = status_color(self, "error")
+            parts.append(f"camera: <span style='color:{tone}'>reconnecting…</span>")
         else:
             parts.append("camera: waiting…")
+        if len(self.camera_gaps) and not self.camera_lost():
+            count = len(self.camera_gaps)
+            parts.append(f"{count} camera reconnect{'s' * (count > 1)}")
         self.camera_line = " &nbsp;·&nbsp; ".join(parts)
         if self.phase != "starting" or self.launched is None:
             return
@@ -635,12 +724,20 @@ class LiveTestConsole(QtWidgets.QWidget):
         expected = "FALL" if decided["target"] else "NO FALL"
         correct = decided["predicted"] == decided["target"]
         tone = status_color(self, "ok" if correct else "error")
+        warning = ""
+        start_ns = self.started["host_monotonic_ns"]
+        if self.camera_gap(start_ns, time.monotonic_ns()):
+            warning = (
+                f"<br><b style='color:{status_color(self, 'error')}'>The camera "
+                "recorded nothing for part of this attempt: no video for its "
+                "onset. Mark it invalid to repeat it.</b>"
+            )
         self.message.setText(
             f"Prediction: <b style='color:{tone}'>{predicted}</b> "
             f"(max score {decided['score']:.2f}) · expected {expected} · "
             f"{decided['usable_windows']} windows.<br>"
             "Was the movement performed as cued? <b>Accept</b> or "
-            "<b>Invalid, repeat</b>."
+            f"<b>Invalid, repeat</b>.{warning}"
         )
         self.enter("review")
 

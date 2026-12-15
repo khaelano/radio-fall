@@ -161,6 +161,23 @@ def test_latency_from_frame_annotations(markers, tmp_path):
         read_onsets(onsets, frames, OFFSET)
 
 
+def test_seconds_onsets_need_a_recording_in_one_file(tmp_path):
+    frames = pl.DataFrame(
+        {
+            "frame": [0, 1, 2, 3],
+            "host_monotonic_ns": [14 * S, 15 * S, 30 * S, 31 * S],
+            "file": ["video.avi", "video.avi", "video-2.avi", "video-2.avi"],
+        }
+    )
+    onsets = tmp_path / "onsets.csv"
+    # A frame index stays valid across the reconnect.
+    onsets.write_text("trial,attempt,onset_frame\n1,2,2\n")
+    assert read_onsets(onsets, frames, OFFSET)["onset_ns"].to_list() == [30 * S]
+    onsets.write_text("trial,attempt,onset_video_seconds\n1,2,1.0\n")
+    with pytest.raises(ValueError, match="several files"):
+        read_onsets(onsets, frames, OFFSET)
+
+
 def test_sample_times_follow_the_transmitter_clock():
     period = 1e9 / 119.99  # slightly slow transmitter
     sequence = np.arange(0, 120 * 60)

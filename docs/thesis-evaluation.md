@@ -266,12 +266,23 @@ movement was not performed as cued. A trial without a usable window is
 invalid at once. Invalid trials are repeated.
 
 Each session writes one folder, `data/experiments/live-test/<time>/`:
-`video.avi` (the host times drawn into each frame), `video_frames.csv`
-(frame index, host monotonic and wall time), `trials.jsonl`, `session.json`
+`video.avi` (the frame index and host times drawn into each frame),
+`video_frames.csv` (frame index, host monotonic and wall time, video file),
+`trials.jsonl`, `session.json`
 (names the CSI run directory under `data/experiments/detector/`, which holds
 the predictions, the same markers and the gateway journals) and, when the
 console started it, `scrcpy.log`. A dry run without radios and phone:
 `--replay-capture <detector run> --camera-source <video file>`.
+
+The camera recovers on its own. When it gives no frame for 3 s, or its
+reader stops (scrcpy exited, phone unplugged), the console closes it,
+restarts scrcpy if it no longer runs, and reopens the camera into
+`video-2.avi`, `video-3.avi`, …. Frame indices continue in the one
+`video_frames.csv`, and every frame keeps its host monotonic time, so the
+video stays on the CSI clock across a reconnect; the gap simply has no frames.
+`trials.jsonl` gets `camera_lost` and `camera_resumed` rows, and a trial
+whose attempt overlaps a gap shows a warning at review: mark it invalid to
+repeat it with video.
 
 `trials.jsonl` rows: `trial_started` at the action cue, `trial_ended` when the
 action time ends, then `trial_accepted` or `trial_invalid`; each holds
@@ -290,8 +301,8 @@ session's `video.avi` into `onsets.csv` in the session folder:
 | Column | Meaning |
 | --- | --- |
 | `trial`, `attempt` | As in `trials.jsonl` (the accepted attempt) |
-| `onset_frame` | Frame index of the onset in `video.avi` (as in `video_frames.csv`) |
-| `onset_video_seconds` | Or: position in the recording, converted with its mean frame rate |
+| `onset_frame` | Frame index of the onset, as drawn into the frame and in `video_frames.csv`; unique across `video*.avi` |
+| `onset_video_seconds` | Or: position in `video.avi`, converted with its mean frame rate; refused when a reconnect split the recording |
 | `onset_wall_ns` | Or: host wall-clock time in nanoseconds |
 | `annotator`, `note` | Optional |
 

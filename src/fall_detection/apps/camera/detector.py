@@ -117,9 +117,27 @@ class Model:
 
 
 class Capture(threading.Thread):
-    """Read frames, stamp them, record them and keep the newest for posing."""
+    """Read frames, stamp them, record them and keep the newest for posing.
 
-    def __init__(self, args: argparse.Namespace, output: Path) -> None:
+    Args:
+        args: ``device`` or ``source``, ``width``, ``height`` and
+            ``no_record``.
+        output: Folder of the recording and of ``video_frames.csv``.
+        video_name: File the frames are recorded to, inside ``output``.
+        first_frame: Index of the first frame read. A capture that resumes
+            after an earlier one gives the next free index and appends to the
+            same ``video_frames.csv``, so frame indices stay unique and equal
+            to row positions across the files of one session.
+    """
+
+    def __init__(
+        self,
+        args: argparse.Namespace,
+        output: Path,
+        *,
+        video_name: str = "video.avi",
+        first_frame: int = 0,
+    ) -> None:
         super().__init__(daemon=True)
         import cv2
 
@@ -138,15 +156,22 @@ class Capture(threading.Thread):
         self.paced = args.source is not None
         self.record = not args.no_record
         self.output = output
+        self.video_name = video_name
+        self.first_frame = first_frame
+        self.first_ns: int | None = None
+        self.last_ns: int | None = None
         self.latest: queue.Queue = queue.Queue(maxsize=1)
         self.stopping = threading.Event()
         self.frames = 0
         self.dropped = 0
         self.error: BaseException | None = None
         self.writer = None
-        self.index = (output / "video_frames.csv").open("w", newline="")
+        index = output / "video_frames.csv"
+        resume = first_frame > 0 and index.is_file()
+        self.index = index.open("a" if resume else "w", newline="")
         self.rows = csv.writer(self.index)
-        self.rows.writerow(["frame", "host_monotonic_ns", "wall_ns"])
+        if not resume:
+            self.rows.writerow(["frame", "host_monotonic_ns", "wall_ns", "file"])
 
     def run(self) -> None:
         started = time.monotonic_ns()
@@ -161,9 +186,13 @@ class Capture(threading.Thread):
                     while time.monotonic_ns() < due:
                         time.sleep(0.001)
                     host_ns, wall_ns = time.monotonic_ns(), time.time_ns()
-                frame = self.frames
+                frame = self.first_frame + self.frames
                 self.frames += 1
-                self.rows.writerow([frame, host_ns, wall_ns])
+                if self.first_ns is None:
+                    self.first_ns = host_ns
+                self.last_ns = host_ns
+                self.rows.writerow([frame, host_ns, wall_ns, self.video_name])
+                self.index.flush()
                 if self.record:
                     self._write(frame, host_ns, wall_ns, image)
                 try:
@@ -187,7 +216,7 @@ class Capture(threading.Thread):
         if self.writer is None:
             height, width = image.shape[:2]
             self.writer = cv2.VideoWriter(
-                str(self.output / "video.avi"),
+                str(self.output / self.video_name),
                 cv2.VideoWriter_fourcc(*"MJPG"),
                 self.fps,
                 (width, height),

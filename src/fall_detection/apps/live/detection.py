@@ -347,3 +347,23 @@ def status_text(health: dict) -> str:
     if health.get("radio_error"):
         parts.append(f"last radio error: {health['radio_error']}")
     return " · ".join(parts)
+
+
+# How long the fall verdict stays up after the last candidate window, on the
+# backend clock: one candidate lasts a single hop, too short to read.
+FALL_HOLD_NS = 3_000_000_000
+
+
+def verdict(labels: dict[str, str]) -> str:
+    """Combine the per-model table labels into one detection verdict.
+
+    Returns ``"fall"`` when any model reports a fall candidate, ``"no-fall"``
+    when every model reports a non-candidate, and ``"unknown"`` otherwise
+    (no models, or a model waiting, stale, finished or in error).
+    """
+    values = list(labels.values())
+    if "fall candidate" in values:
+        return "fall"
+    if values and all(value == "non-candidate" for value in values):
+        return "no-fall"
+    return "unknown"

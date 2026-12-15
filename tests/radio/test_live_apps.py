@@ -224,6 +224,8 @@ def test_live_window_hands_the_gateway_between_view_and_detection(
         assert live.mode_badge.text().startswith("DETECTING")
         live.tick()
         assert live.detection.table.item(0, 1).text() == "fall candidate"
+        assert "FALL DETECTED" in live.detection.verdict_banner.text()
+        assert "pcspec_gru-4s" in live.detection.verdict_banner.text()
 
         live.set_selection([])
         assert live.apply_button.text() == "Switch to live view"
@@ -234,6 +236,16 @@ def test_live_window_hands_the_gateway_between_view_and_detection(
     finally:
         live.shutdown()
     assert managers[1].stopped == 1
+
+
+def test_live_verdict_needs_every_model_for_no_fall():
+    from fall_detection.apps.live.detection import verdict
+
+    assert verdict({}) == "unknown"
+    assert verdict({"a": "non-candidate", "b": "non-candidate"}) == "no-fall"
+    assert verdict({"a": "non-candidate", "b": "fall candidate"}) == "fall"
+    assert verdict({"a": "fall candidate", "b": "unknown: stale"}) == "fall"
+    assert verdict({"a": "non-candidate", "b": "waiting"}) == "unknown"
 
 
 def test_live_selection_text_names_the_next_action():

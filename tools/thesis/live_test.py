@@ -309,8 +309,10 @@ class LiveTestConsole(QtWidgets.QWidget):
         self.prediction = label("CSI: waiting", size=22, bold=True)
         self.prediction.setAlignment(QtCore.Qt.AlignCenter)
         right_layout.addWidget(self.prediction)
-        # The calibration controls of csi-live do not belong in the live test.
-        bar = self.detection.widget.layout().itemAt(0).layout()
+        # The calibration controls of csi-live do not belong in the live test,
+        # and the prediction label above replaces its verdict banner.
+        self.detection.verdict_banner.hide()
+        bar = self.detection.calibration_bar
         for position in range(bar.count()):
             widget = bar.itemAt(position).widget()
             if widget is not None:

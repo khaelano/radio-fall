@@ -18,7 +18,13 @@ from typing import Any
 import numpy as np
 
 from . import calibration
-from .detection import StreamBuffer, preview_images, status_text
+from .detection import (
+    FALL_HOLD_NS,
+    StreamBuffer,
+    preview_images,
+    status_text,
+    verdict,
+)
 
 TABLE_COLUMNS = (
     "Model",
@@ -34,6 +40,12 @@ TABLE_COLUMNS = (
 # Scores kept per model for the history plot: one minute at the default hop.
 HISTORY_POINTS = 240
 RECEIVER_TICKS = [[(122.5 + 245 * r, f"rx-{r + 1}") for r in range(4)]]
+# Banner title and background per verdict.
+VERDICT_STYLES = {
+    "fall": ("FALL DETECTED", "#c62828"),
+    "no-fall": ("NO FALL", "#2e7d32"),
+    "unknown": ("NO VERDICT", "#616161"),
+}
 
 
 def robust_levels(values: np.ndarray) -> tuple[float, float] | None:
@@ -80,11 +92,25 @@ class DetectionView:
         self._stream_seq = 0
         self._levels_at = 0.0
         self._stream_buffer = StreamBuffer()
+        self._fall_at_ns: int | None = None
+        self._fall_detail = ""
+        self._banner_shown: tuple[str, str] | None = None
 
         self.widget = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(self.widget)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(self._build_calibration_bar())
+        self.verdict_banner = QtWidgets.QLabel()
+        self.verdict_banner.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.verdict_banner.setToolTip(
+            "Fall when any model's score reaches its threshold, held for "
+            f"{FALL_HOLD_NS / 1e9:.0f} s; no fall when every model is below "
+            "its threshold; no verdict while any model is waiting, stale or "
+            "in error."
+        )
+        self._show_verdict("unknown", "Detector not running")
+        layout.addWidget(self.verdict_banner)
+        self.calibration_bar = self._build_calibration_bar()
+        layout.addLayout(self.calibration_bar)
 
         self.table = QtWidgets.QTableWidget(0, len(TABLE_COLUMNS))
         self.table.setHorizontalHeaderLabels(TABLE_COLUMNS)
@@ -231,6 +257,9 @@ class DetectionView:
         self._stream_seq = 0
         self._levels_at = 0.0
         self._stream_buffer = StreamBuffer()
+        self._fall_at_ns = None
+        self._fall_detail = ""
+        self._show_verdict("unknown", "Waiting for the first window…")
         self.preview_choice.clear()
         self.preview_choice.addItems(self.models)
         self.preview_info.setText("Waiting for the first window…")
@@ -257,6 +286,7 @@ class DetectionView:
         self.discard_button.setEnabled(False)
         if backend is not None:
             backend.stop()
+            self._show_verdict("unknown", "Detector stopped")
 
     def tick(self) -> str:
         """Poll the backend once and return the status line for the window."""
@@ -281,6 +311,49 @@ class DetectionView:
             self.table.setItem(row, column, self._QtWidgets.QTableWidgetItem(text))
         else:
             item.setText(text)
+
+    def _show_verdict(self, kind: str, detail: str) -> None:
+        """Restyle the verdict banner only when its content changes."""
+        if self._banner_shown == (kind, detail):
+            return
+        self._banner_shown = (kind, detail)
+        title, color = VERDICT_STYLES[kind]
+        self.verdict_banner.setText(
+            f'<div style="font-size:28pt; font-weight:bold">{title}</div>'
+            f'<div style="font-size:11pt">{detail}</div>'
+        )
+        self.verdict_banner.setStyleSheet(
+            f"background-color: {color}; color: white; padding: 8px;"
+            " border-radius: 4px;"
+        )
+
+    def _update_verdict(
+        self, labels: dict[str, str], firing: list[str], now: int, error: bool
+    ) -> None:
+        kind = verdict(labels)
+        if kind == "fall":
+            self._fall_at_ns = now
+            self._fall_detail = " · ".join(firing)
+        if error:
+            self._show_verdict("unknown", "Backend error")
+        elif kind == "fall":
+            self._show_verdict("fall", self._fall_detail)
+        elif self._fall_at_ns is not None and now - self._fall_at_ns < FALL_HOLD_NS:
+            ago = (now - self._fall_at_ns) / 1e9
+            self._show_verdict("fall", f"{self._fall_detail} · {ago:.0f} s ago")
+        elif kind == "no-fall":
+            count = len(labels)
+            self._show_verdict(
+                "no-fall",
+                "Score below threshold"
+                if count == 1
+                else f"All {count} models below threshold",
+            )
+        else:
+            pending = sorted(
+                {label for label in labels.values() if label != "non-candidate"}
+            )
+            self._show_verdict("unknown", " · ".join(pending) or "No models")
 
     def _mark_movement(self) -> None:
         if self.backend is not None:
@@ -375,6 +448,8 @@ class DetectionView:
                     [p[0] for p in points], [p[1] for p in points]
                 )
         finished = health.get("state") in ("finished", "stopped")
+        labels: dict[str, str] = {}
+        firing: list[str] = []
         for index, model in enumerate(self.models):
             row = self._latest.get(model, {})
             score = row.get("score")
@@ -390,6 +465,9 @@ class DetectionView:
                 label = "unknown: stale" if stale else row.get("state", "waiting")
             if score is not None and not stale and not finished:
                 label = "fall candidate" if score >= threshold else "non-candidate"
+            labels[model] = label
+            if label == "fall candidate":
+                firing.append(f"{model} {score:.2f} ≥ {threshold:.2f}")
             coverage = row.get("coverage")
             values = [
                 label,
@@ -405,4 +483,5 @@ class DetectionView:
             ]
             for column, value in enumerate(values, 1):
                 self._set_cell(index, column, str(value))
+        self._update_verdict(labels, firing, now, bool(health.get("error")))
         return status_text(health)
